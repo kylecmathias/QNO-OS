@@ -83,10 +83,11 @@ namespace QNO::GPIO {
         const auto [port, mask] = getRaw(pin);
         if (port == nullptr) return;
 
-        GPIO_InitTypeDef cfg{};
-        cfg.Pin  = mask;
-        cfg.Mode = GPIO_MODE_INPUT;
-        cfg.Pull = static_cast<uint32_t>(pull);
+        GPIO_InitTypeDef cfg = {
+            .Pin = mask,
+            .Mode = GPIO_MODE_INPUT,
+            .Pull = static_cast<uint32_t>(pull)
+        };
 
         HAL_GPIO_Init(port, &cfg);
     }
@@ -97,11 +98,12 @@ namespace QNO::GPIO {
 
         HAL_GPIO_WritePin(port, mask, static_cast<GPIO_PinState>(initial));
 
-        GPIO_InitTypeDef cfg{};
-        cfg.Pin   = mask;
-        cfg.Mode  = static_cast<uint32_t>(out);
-        cfg.Pull  = GPIO_NOPULL;
-        cfg.Speed = static_cast<uint32_t>(slew);
+        GPIO_InitTypeDef cfg = {
+            .Pin = mask,
+            .Mode = static_cast<uint32_t>(out),
+            .Pull = GPIO_NOPULL,
+            .Speed = static_cast<uint32_t>(slew)
+        };
 
         HAL_GPIO_Init(port, &cfg);
     }
@@ -162,10 +164,12 @@ namespace QNO::GPIO {
 
         exti_slots[line] = { isr, arg, port };
 
-        GPIO_InitTypeDef cfg{};
-        cfg.Pin  = mask;
-        cfg.Mode = static_cast<uint32_t>(edge);
-        cfg.Pull = static_cast<uint32_t>(pull);
+        GPIO_InitTypeDef cfg = {
+            .Pin = mask,
+            .Mode = static_cast<uint32_t>(edge),
+            .Pull = static_cast<uint32_t>(pull)
+        };
+
         HAL_GPIO_Init(port, &cfg);
 
         __HAL_GPIO_EXTI_CLEAR_RISING_IT(mask);
@@ -192,10 +196,12 @@ namespace QNO::GPIO {
         __HAL_GPIO_EXTI_CLEAR_FALLING_IT(mask);
         HAL_NVIC_ClearPendingIRQ(irqn);
 
-        GPIO_InitTypeDef cfg{};
-        cfg.Pin  = mask;
-        cfg.Mode = GPIO_MODE_INPUT;
-        cfg.Pull = GPIO_NOPULL;
+        GPIO_InitTypeDef cfg = {
+            .Pin  = mask,
+            .Mode = GPIO_MODE_INPUT,
+            .Pull = GPIO_NOPULL
+        };
+    
         HAL_GPIO_Init(port, &cfg);
     }
 }

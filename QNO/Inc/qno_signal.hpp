@@ -5,8 +5,11 @@
 #include "qno_gpio.hpp"
 
 namespace QNO::SIGNAL {
+    inline constexpr uint16_t ADC_INVALID = 0xFFFF;
+
     inline constexpr uint16_t ADC_14_MAX = 16383;
     inline constexpr uint16_t DAC_12_MAX = 4095;
+    inline constexpr uint16_t DAC_12_50 = static_cast<uint16_t>(DAC_12_MAX / 2);
 
     enum class Waveform {
         SINE,
@@ -15,6 +18,9 @@ namespace QNO::SIGNAL {
         SAWTOOTH,
         IMPULSE
     };
+
+    void initIn(Pins pin); //initialize a pin as analog in with the arduino pin number
+    void initOut(Pins pin, uint16_t initial = DAC_12_50); //initialize a pin as analog out with arduino pin number and initial duty cycle defaulting to 50%
 
     void analogOut(Pins pin, uint16_t value); //not sure on the full interface yet but this is assuming 12 bit dac and directly sets the analog value
     uint16_t analogIn(Pins pin); //gives a step from 0-16383 (14 bit adc), cannot give anything more than that 
