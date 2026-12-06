@@ -25,8 +25,8 @@ namespace QNO::Time {
         uint8_t weekday; //1-7
     };
 
-    uint64_t Millis(); //number of milliseconds since the program started
-    uint64_t Micros(); //number of microseconds since the program started
+    uint64_t millis(); //number of milliseconds since the program started
+    uint64_t micros(); //number of microseconds since the program started
 
     bool isRTCValid(); //whether the rtc was working during low power 
     bool setRTC(const DateTime&); //set the rtc date and time

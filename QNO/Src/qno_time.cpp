@@ -19,11 +19,11 @@ void qno_tim2_overflow(void) {
 
 
 namespace QNO::Time {
-    uint64_t Millis() {
-        return static_cast<uint64_t>(Micros() / 1000ULL);
+    uint64_t millis() {
+        return static_cast<uint64_t>(micros() / 1000ULL);
     }
 
-    uint64_t Micros() {
+    uint64_t micros() {
         uint32_t high1, low, high2;
         do {
             high1 = tim2_overflow.load(std::memory_order_acquire);
