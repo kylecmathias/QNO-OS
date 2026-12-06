@@ -18,13 +18,40 @@ namespace {
     constexpr uint32_t MAX_DAC_SAMPLE_RATE = 1000000U; //hz
     constexpr float VREF_DEFAULT = 3300.0f; //3v3
     constexpr double TWO_PI = 6.28318530717958647692;
+    constexpr uint32_t MAX_PWM_ARR = 65534U; 
+
+    enum class PWMTimerID : uint8_t {
+        TIM_1 = 0,
+        TIM_3 = 1,
+        TIM_4 = 2,
+        COUNT = 3
+    };
+
+    struct PWMPinMap {
+        PWMTimerID timer;
+        uint32_t channel;
+        uint8_t channel_idx; //0-3
+        uint8_t af;
+        bool complementary;
+    };
+
+    struct PWMTimerState {
+        TIM_HandleTypeDef handle{};
+        bool initialized = false;
+        uint32_t frequency = 0U;
+        uint32_t arr = 0U;
+        bool ch_active[4] = { false, false, false, false };
+        uint32_t ch_duty[4] = { 0U, 0U, 0U, 0U };
+    };
+
+    PWMTimerState pwm_timers[static_cast<size_t>(PWMTimerID::COUNT)]{};
 
     bool adc_calibrated = false;
     bool cordic_configured = false;
 
-    uint16_t dac_wave_buf[2][MAX_WAVE_SAMPLES] {};
-    DMA_NodeTypeDef dac_dma_node[2] {};
-    DMA_QListTypeDef dac_dma_queue[2] {};
+    uint16_t dac_wave_buf[2][MAX_WAVE_SAMPLES]{};
+    DMA_NodeTypeDef dac_dma_node[2]{};
+    DMA_QListTypeDef dac_dma_queue[2]{};
     bool dac_dma_linked[2] = { false, false };
     bool dac_gen_active[2] = { false, false };
 
@@ -49,6 +76,124 @@ namespace {
             case QNO::A1: channel = DAC_CHANNEL_2; return true; // PA5
             default: return false;
         }
+    }
+
+    constexpr bool pinToPWMMap(QNO::Pins pin, PWMPinMap& out) {
+        switch (pin) {
+            case QNO::D5:  out = { PWMTimerID::TIM_1, TIM_CHANNEL_4, 3U, GPIO_AF1_TIM1, false }; return true; // PA11
+            case QNO::D11: out = { PWMTimerID::TIM_1, TIM_CHANNEL_3, 2U, GPIO_AF1_TIM1, true  }; return true; // PB15 (CH3N)
+            case QNO::D12: out = { PWMTimerID::TIM_1, TIM_CHANNEL_2, 1U, GPIO_AF1_TIM1, true  }; return true; // PB14 (CH2N)
+            case QNO::D13: out = { PWMTimerID::TIM_1, TIM_CHANNEL_1, 0U, GPIO_AF1_TIM1, true  }; return true; // PB13 (CH1N)
+
+            case QNO::D3:  out = { PWMTimerID::TIM_3, TIM_CHANNEL_3, 2U, GPIO_AF2_TIM3, false }; return true; // PB0
+            case QNO::D6:  out = { PWMTimerID::TIM_3, TIM_CHANNEL_4, 3U, GPIO_AF2_TIM3, false }; return true; // PB1
+            case QNO::D8:  out = { PWMTimerID::TIM_3, TIM_CHANNEL_1, 0U, GPIO_AF2_TIM3, false }; return true; // PB4
+
+            case QNO::D9:  out = { PWMTimerID::TIM_4, TIM_CHANNEL_3, 2U, GPIO_AF2_TIM4, false }; return true; // PB8
+            case QNO::D10: out = { PWMTimerID::TIM_4, TIM_CHANNEL_4, 3U, GPIO_AF2_TIM4, false }; return true; // PB9
+
+            default: return false;
+        }
+    }
+
+    TIM_TypeDef* PWMTimerInstance(PWMTimerID id) {
+        switch (id) {
+            case PWMTimerID::TIM_1: return TIM1;
+            case PWMTimerID::TIM_3: return TIM3;
+            case PWMTimerID::TIM_4: return TIM4;
+            default: return nullptr;
+        }
+    }
+    
+    uint32_t PWMTimerClock(PWMTimerID id) { //hz
+        return (id == PWMTimerID::TIM_1) ? HAL_RCC_GetPCLK2Freq() : HAL_RCC_GetPCLK1Freq();
+    }
+
+    void enablePWMTimerClock(PWMTimerID id) {
+        switch (id) {
+            case PWMTimerID::TIM_1: __HAL_RCC_TIM1_CLK_ENABLE(); break;
+            case PWMTimerID::TIM_3: __HAL_RCC_TIM3_CLK_ENABLE(); break;
+            case PWMTimerID::TIM_4: __HAL_RCC_TIM4_CLK_ENABLE(); break;
+            default: break;
+        }
+    }
+
+    constexpr uint32_t indexToTimChannel(uint8_t idx) {
+        switch (idx) {
+            case 0U: return TIM_CHANNEL_1;
+            case 1U: return TIM_CHANNEL_2;
+            case 2U: return TIM_CHANNEL_3;
+            default: return TIM_CHANNEL_4;
+        }
+    }
+
+    constexpr uint32_t dutyToPulse(uint32_t duty, uint32_t arr) {
+        const uint64_t ticks = static_cast<uint64_t>(arr) + 1ULL;
+        const uint64_t scaled = (static_cast<uint64_t>(duty) * ticks + 0x7FFFFFFFULL) / 0xFFFFFFFFULL;
+        return static_cast<uint32_t>(scaled);
+    }
+
+    void PWMPscArr(uint32_t tim_clk_hz, uint32_t frequency_hz, uint32_t& psc_out, uint32_t& arr_out) {
+        uint32_t total_ticks = tim_clk_hz / frequency_hz;
+        if (total_ticks < 2U) total_ticks = 2U;
+
+        uint32_t psc = total_ticks / (MAX_PWM_ARR + 1U);
+        if (psc > 65535U) psc = 65535U;
+
+        uint32_t arr = total_ticks / (psc + 1U);
+        arr = (arr > 1U) ? (arr - 1U) : 1U;
+        if (arr > MAX_PWM_ARR) arr = MAX_PWM_ARR;
+
+        psc_out = psc;
+        arr_out = arr;
+    }
+
+    bool configurePWMTimer(PWMTimerID id, uint32_t frequency_hz) {
+        auto& state = pwm_timers[static_cast<size_t>(id)];
+
+        uint32_t psc = 0U;
+        uint32_t arr = 0U;
+        PWMPscArr(PWMTimerClock(id), frequency_hz, psc, arr);
+
+        if (!state.initialized) {
+            enablePWMTimerClock(id);
+
+            state.handle.Instance = PWMTimerInstance(id);
+            state.handle.Init = {
+                .Prescaler = psc,
+                .CounterMode = TIM_COUNTERMODE_UP,
+                .Period = arr,
+                .ClockDivision = TIM_CLOCKDIVISION_DIV1,
+                .RepetitionCounter = 0U,
+                .AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE
+            };
+
+            if (HAL_TIM_PWM_Init(&state.handle) != HAL_OK) {
+                return false;
+            }
+
+            state.initialized = true;
+            state.frequency = frequency_hz;
+            state.arr = arr;
+            return true;
+        }
+
+        if (state.frequency != frequency_hz) {
+            __HAL_TIM_SET_PRESCALER(&state.handle, psc);
+            __HAL_TIM_SET_AUTORELOAD(&state.handle, arr);
+
+            for (uint8_t i = 0U; i < 4U; ++i) {
+                if (state.ch_active[i]) {
+                    __HAL_TIM_SET_COMPARE(&state.handle, indexToTimChannel(i), dutyToPulse(state.ch_duty[i], arr));
+                }
+            }
+
+            state.handle.Instance->EGR = TIM_EGR_UG;
+            state.frequency = frequency_hz;
+            state.arr = arr;
+        }
+
+        return true;
     }
 
     constexpr size_t DACChannelIndex(uint32_t dac_ch) {
@@ -161,7 +306,8 @@ namespace {
 
         if (idx == 0U) {
             __HAL_LINKDMA(&hdac1, DMA_Handle1, handle_GPDMA1_Channel4);
-        } else {
+        } 
+        else {
             __HAL_LINKDMA(&hdac1, DMA_Handle2, handle_GPDMA1_Channel5);
         }
 
@@ -234,9 +380,11 @@ namespace {
                 case QNO::SIGNAL::Waveform::TRIANGLE:
                     if (u < 0.25f) {
                         norm = 4.0f * u;
-                    } else if (u < 0.75f) {
+                    } 
+                    else if (u < 0.75f) {
                         norm = 2.0f - (4.0f * u);
-                    } else {
+                    } 
+                    else {
                         norm = (4.0f * u) - 4.0f;
                     }
                     break;
@@ -345,9 +493,59 @@ namespace QNO::SIGNAL {
     }
 
     void PWMGenerator(Pins pin, uint32_t duty, uint32_t frequency) {
-        (void)pin;
-        (void)duty;
-        (void)frequency;
+        PWMPinMap map{};
+        if (!pinToPWMMap(pin, map)) return;
+
+        if (frequency == 0U) {
+            stopPWMGenerator(pin);
+            return;
+        }
+
+        const auto [port, mask] = GPIO::getRaw(pin);
+        if (port == nullptr) return;
+
+        if (!configurePWMTimer(map.timer, frequency)) return;
+
+        auto& state = pwm_timers[static_cast<size_t>(map.timer)];
+        const uint32_t pulse = dutyToPulse(duty, state.arr);
+
+        if (state.ch_active[map.channel_idx]) {
+            state.ch_duty[map.channel_idx] = duty;
+            __HAL_TIM_SET_COMPARE(&state.handle, map.channel, pulse);
+            return;
+        }
+
+        GPIO_InitTypeDef gpio_cfg = {
+            .Pin = mask,
+            .Mode = GPIO_MODE_AF_PP,
+            .Pull = GPIO_NOPULL,
+            .Speed = GPIO_SPEED_FREQ_HIGH,
+            .Alternate = map.af
+        };
+        HAL_GPIO_Init(port, &gpio_cfg);
+
+        TIM_OC_InitTypeDef oc_cfg = {
+            .OCMode = TIM_OCMODE_PWM1,
+            .Pulse = pulse,
+            .OCPolarity = TIM_OCPOLARITY_HIGH,
+            .OCNPolarity = TIM_OCNPOLARITY_LOW,
+            .OCFastMode = TIM_OCFAST_DISABLE,
+            .OCIdleState = TIM_OCIDLESTATE_RESET,
+            .OCNIdleState = TIM_OCNIDLESTATE_RESET
+        };
+
+        if (HAL_TIM_PWM_ConfigChannel(&state.handle, &oc_cfg, map.channel) != HAL_OK) {
+            return;
+        }
+
+        const HAL_StatusTypeDef status = map.complementary
+            ? HAL_TIMEx_PWMN_Start(&state.handle, map.channel)
+            : HAL_TIM_PWM_Start(&state.handle, map.channel);
+
+        if (status == HAL_OK) {
+            state.ch_active[map.channel_idx] = true;
+            state.ch_duty[map.channel_idx] = duty;
+        }
     }
 
     void stopAnalogGenerator(Pins pin) {
@@ -366,6 +564,25 @@ namespace QNO::SIGNAL {
     }
 
     void stopPWMGenerator(Pins pin) {
-        (void)pin;
+        PWMPinMap map{};
+        if (!pinToPWMMap(pin, map)) return;
+
+        auto& state = pwm_timers[static_cast<size_t>(map.timer)];
+        if (!state.initialized || !state.ch_active[map.channel_idx]) return;
+
+        if (map.complementary) {
+            HAL_TIMEx_PWMN_Stop(&state.handle, map.channel);
+        } 
+        else {
+            HAL_TIM_PWM_Stop(&state.handle, map.channel);
+        }
+
+        state.ch_active[map.channel_idx] = false;
+        state.ch_duty[map.channel_idx] = 0U;
+
+        const auto [port, mask] = GPIO::getRaw(pin);
+        if (port != nullptr) {
+            HAL_GPIO_DeInit(port, mask);
+        }
     }
 }
