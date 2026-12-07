@@ -334,15 +334,15 @@ namespace {
     }
 
     uint16_t scaleAndClampSample(float norm, uint16_t amplitude, float offset_mv) {
-        const float max_f = static_cast<float>(QNO::SIGNAL::DAC_12_MAX);
+        const float max_f = static_cast<float>(QNO::Signal::DAC_12_MAX);
         const float center = (max_f * 0.5f) + (offset_mv * (max_f / VREF_DEFAULT));
-        const float half_amp = static_cast<float>(std::min(amplitude, QNO::SIGNAL::DAC_12_MAX)) * 0.5f;
+        const float half_amp = static_cast<float>(std::min(amplitude, QNO::Signal::DAC_12_MAX)) * 0.5f;
         const float raw = center + (norm * half_amp);
         const float clamped = std::clamp(raw, 0.0f, max_f);
         return static_cast<uint16_t>(clamped + 0.5f);
     }
 
-    void fillWaveBuffer(uint16_t* dst, uint32_t num_samples, QNO::SIGNAL::Waveform wave, uint16_t amplitude, float phase_rad, float offset_mv) {
+    void fillWaveBuffer(uint16_t* dst, uint32_t num_samples, QNO::Signal::Waveform wave, uint16_t amplitude, float phase_rad, float offset_mv) {
         double phase_turns = std::fmod(static_cast<double>(phase_rad), TWO_PI) / TWO_PI;
         if (phase_turns < 0.0) phase_turns += 1.0;
 
@@ -351,7 +351,7 @@ namespace {
         );
         const uint32_t phase_step = static_cast<uint32_t>((1ULL << 32) / num_samples);
 
-        if (wave == QNO::SIGNAL::Waveform::SINE) {
+        if (wave == QNO::Signal::Waveform::SINE) {
             verifyCordicConfig();
 
             for (uint32_t i = 0; i < num_samples; ++i) {
@@ -374,10 +374,10 @@ namespace {
             float norm = 0.0f;
 
             switch (wave) {
-                case QNO::SIGNAL::Waveform::SQUARE:
+                case QNO::Signal::Waveform::SQUARE:
                     norm = (u < 0.5f) ? 1.0f : -1.0f;
                     break;
-                case QNO::SIGNAL::Waveform::TRIANGLE:
+                case QNO::Signal::Waveform::TRIANGLE:
                     if (u < 0.25f) {
                         norm = 4.0f * u;
                     } 
@@ -388,13 +388,13 @@ namespace {
                         norm = (4.0f * u) - 4.0f;
                     }
                     break;
-                case QNO::SIGNAL::Waveform::SAWTOOTH:
+                case QNO::Signal::Waveform::SAWTOOTH:
                     norm = (2.0f * u) - 1.0f;
                     break;
-                case QNO::SIGNAL::Waveform::IMPULSE:
+                case QNO::Signal::Waveform::IMPULSE:
                     norm = (u < inv_n) ? 1.0f : -1.0f;
                     break;
-                case QNO::SIGNAL::Waveform::SINE:
+                case QNO::Signal::Waveform::SINE:
                     break;
             }
 
@@ -403,7 +403,7 @@ namespace {
     }
 } 
 
-namespace QNO::SIGNAL {
+namespace QNO::Signal {
     void initIn(Pins pin) {
         uint32_t adc_ch = 0;
         if (!pinToADCChannel(pin, adc_ch)) return;

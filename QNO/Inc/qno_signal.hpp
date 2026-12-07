@@ -4,7 +4,7 @@
 
 #include "qno_gpio.hpp"
 
-namespace QNO::SIGNAL {
+namespace QNO::Signal {
     inline constexpr uint16_t ADC_INVALID = 0xFFFF;
 
     inline constexpr uint16_t ADC_14_MAX = 16383;
