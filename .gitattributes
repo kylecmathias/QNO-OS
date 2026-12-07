@@ -1,0 +1,5 @@
+cmake/** linguist-vendored
+Core/** linguist-vendored
+Drivers/** linguist-vendored
+Inc/** linguist-vendored
+Src/** linguist-vendored
