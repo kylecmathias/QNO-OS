@@ -1,3 +1,3 @@
-cmake/* linguist-generated
-Core/* linguist-generated
-Drivers/* linguist-generated
+cmake/* -linguist-detectable
+Core/* -linguist-detectable
+Drivers/* -linguist-detectable
