@@ -30,6 +30,6 @@ namespace QNO::Signal {
     void analogGenerator(Pins pin, Waveform wave, uint32_t frequency = 1, uint16_t amplitude = DAC_12_MAX, float phase = 0, float offset = 0); //sets a continuous analog wave to be generated with the four given parameters and cutoff at vref (default 3v3 and no higher ever), frequency in hz, amplitude from 0-4095 duty, phase in radians, offset in mv of how to move the wave vertically (it will still flatline at the floor of 0 and ceiling of vref, offset of 0 is centered at vref/2) 
     void PWMGenerator(Pins pin, uint32_t duty = 0x7FFFFFFFU, uint32_t frequency = 1); //generates a consistent pwm signal from a pin, 0 is 0% duty and UINT32_MAX is 100% duty
 
-    void stopAnalogGenerator(Pins pin);
-    void stopPWMGenerator(Pins pin);
+    void stopAnalogGenerator(Pins pin); //stop the analog wave generator on a pin
+    void stopPWMGenerator(Pins pin); //stop the pwm generator on a pin
 }

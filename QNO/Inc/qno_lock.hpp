@@ -54,10 +54,10 @@ namespace QNO {
 
             void init(uint32_t max_count = 1, uint32_t initial_count = 0);
 
-            bool wait(int32_t timeout = WAIT_FOREVER);
-            bool post();
-            bool waitFromISR();
-            bool postFromISR();
+            bool wait(int32_t timeout = WAIT_FOREVER); //attempt to decrement the semaphore
+            bool post(); //attempt to increment the semaphore
+            bool waitFromISR(); //attempt to decrement from an isr (almost never used)
+            bool postFromISR(); //attempt to increment from an isr
     };
 
     class LockGuard {
