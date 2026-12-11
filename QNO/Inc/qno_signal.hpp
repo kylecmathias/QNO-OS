@@ -19,6 +19,8 @@ namespace QNO::Signal {
         IMPULSE
     };
 
+    void init(); //initializes internal signal mutexes (called by qno_boot)
+
     void initIn(Pins pin); //initialize a pin as analog in with the arduino pin number
     void initOut(Pins pin, uint16_t initial = DAC_12_50); //initialize a pin as analog out with arduino pin number and initial duty cycle defaulting to 50%
 

@@ -1,4 +1,5 @@
 #include "qno_signal.hpp"
+#include "qno_lock.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -57,6 +58,10 @@ namespace {
 
     int32_t cordic_in_buf[MAX_WAVE_SAMPLES]{};
     int32_t cordic_out_buf[MAX_WAVE_SAMPLES]{};
+
+    QNO::Mutex adc_mutex{};
+    QNO::Mutex dac_mutex{};
+    QNO::Mutex pwm_mutex{};
 
     constexpr bool pinToADCChannel(QNO::Pins pin, uint32_t& channel) {
         switch (pin) {
@@ -401,18 +406,67 @@ namespace {
             dst[i] = scaleAndClampSample(norm, amplitude, offset_mv);
         }
     }
+
+    void stopAnalogGeneratorUnlocked(QNO::Pins pin) {
+        uint32_t dac_ch = 0;
+        if (!pinToDACChannel(pin, dac_ch)) return;
+
+        const size_t idx = DACChannelIndex(dac_ch);
+        if (!dac_gen_active[idx]) return;
+
+        HAL_DAC_Stop_DMA(&hdac1, dac_ch);
+        dac_gen_active[idx] = false;
+
+        if (!dac_gen_active[0] && !dac_gen_active[1]) {
+            HAL_TIM_Base_Stop(&htim7);
+        }
+    }
+
+    void stopPWMGeneratorUnlocked(QNO::Pins pin) {
+        PWMPinMap map{};
+        if (!pinToPWMMap(pin, map)) return;
+
+        auto& state = pwm_timers[static_cast<size_t>(map.timer)];
+        if (!state.initialized || !state.ch_active[map.channel_idx]) return;
+
+        if (map.complementary) {
+            HAL_TIMEx_PWMN_Stop(&state.handle, map.channel);
+        }
+        else {
+            HAL_TIM_PWM_Stop(&state.handle, map.channel);
+        }
+
+        state.ch_active[map.channel_idx] = false;
+        state.ch_duty[map.channel_idx] = 0U;
+
+        const auto [port, mask] = QNO::GPIO::getRaw(pin);
+        if (port != nullptr) {
+            HAL_GPIO_DeInit(port, mask);
+        }
+    }
 } 
 
 namespace QNO::Signal {
+    void init() {
+        adc_mutex.init();
+        dac_mutex.init();
+        pwm_mutex.init();
+    }
+
     void initIn(Pins pin) {
         uint32_t adc_ch = 0;
         if (!pinToADCChannel(pin, adc_ch)) return;
 
         uint32_t dac_ch = 0;
         if (pinToDACChannel(pin, dac_ch)) {
-            stopAnalogGenerator(pin);
+            QNO::LockGuard dac_guard(dac_mutex);
+            if (!dac_guard) return;
+            stopAnalogGeneratorUnlocked(pin);
             HAL_DAC_Stop(&hdac1, dac_ch);
         }
+
+        QNO::LockGuard adc_guard(adc_mutex);
+        if (!adc_guard) return;
 
         setPinAnalog(pin);
         verifyADCCalibration();
@@ -423,7 +477,10 @@ namespace QNO::Signal {
         uint32_t dac_ch = 0;
         if (!pinToDACChannel(pin, dac_ch)) return;
 
-        stopAnalogGenerator(pin);
+        QNO::LockGuard guard(dac_mutex);
+        if (!guard) return;
+
+        stopAnalogGeneratorUnlocked(pin);
         HAL_DAC_Stop(&hdac1, dac_ch);
 
         setPinAnalog(pin);
@@ -438,6 +495,9 @@ namespace QNO::Signal {
         uint32_t dac_ch = 0;
         if (!pinToDACChannel(pin, dac_ch)) return;
 
+        QNO::LockGuard guard(dac_mutex);
+        if (!guard) return;
+
         const uint16_t clamped = std::min(value, DAC_12_MAX);
         HAL_DAC_SetValue(&hdac1, dac_ch, DAC_ALIGN_12B_R, clamped);
     }
@@ -445,6 +505,9 @@ namespace QNO::Signal {
     uint16_t analogIn(Pins pin) {
         uint32_t adc_ch = 0;
         if (!pinToADCChannel(pin, adc_ch)) return ADC_INVALID;
+
+        QNO::LockGuard guard(adc_mutex);
+        if (!guard) return ADC_INVALID;
 
         verifyADCCalibration();
         selectADCChannel(adc_ch);
@@ -464,14 +527,17 @@ namespace QNO::Signal {
         uint32_t dac_ch = 0;
         if (!pinToDACChannel(pin, dac_ch)) return;
 
+        QNO::LockGuard guard(dac_mutex);
+        if (!guard) return;
+
         if (frequency == 0U) {
-            stopAnalogGenerator(pin);
+            stopAnalogGeneratorUnlocked(pin);
             return;
         }
 
         const size_t idx = DACChannelIndex(dac_ch);
 
-        stopAnalogGenerator(pin);
+        stopAnalogGeneratorUnlocked(pin);
         HAL_DAC_Stop(&hdac1, dac_ch);
 
         const uint32_t max_n_for_freq = MAX_DAC_SAMPLE_RATE / frequency;
@@ -496,8 +562,11 @@ namespace QNO::Signal {
         PWMPinMap map{};
         if (!pinToPWMMap(pin, map)) return;
 
+        QNO::LockGuard guard(pwm_mutex);
+        if (!guard) return;
+
         if (frequency == 0U) {
-            stopPWMGenerator(pin);
+            stopPWMGeneratorUnlocked(pin);
             return;
         }
 
@@ -549,40 +618,14 @@ namespace QNO::Signal {
     }
 
     void stopAnalogGenerator(Pins pin) {
-        uint32_t dac_ch = 0;
-        if (!pinToDACChannel(pin, dac_ch)) return;
-
-        const size_t idx = DACChannelIndex(dac_ch);
-        if (!dac_gen_active[idx]) return;
-
-        HAL_DAC_Stop_DMA(&hdac1, dac_ch);
-        dac_gen_active[idx] = false;
-
-        if (!dac_gen_active[0] && !dac_gen_active[1]) {
-            HAL_TIM_Base_Stop(&htim7);
-        }
+        QNO::LockGuard guard(dac_mutex);
+        if (!guard) return;
+        stopAnalogGeneratorUnlocked(pin);
     }
 
     void stopPWMGenerator(Pins pin) {
-        PWMPinMap map{};
-        if (!pinToPWMMap(pin, map)) return;
-
-        auto& state = pwm_timers[static_cast<size_t>(map.timer)];
-        if (!state.initialized || !state.ch_active[map.channel_idx]) return;
-
-        if (map.complementary) {
-            HAL_TIMEx_PWMN_Stop(&state.handle, map.channel);
-        } 
-        else {
-            HAL_TIM_PWM_Stop(&state.handle, map.channel);
-        }
-
-        state.ch_active[map.channel_idx] = false;
-        state.ch_duty[map.channel_idx] = 0U;
-
-        const auto [port, mask] = GPIO::getRaw(pin);
-        if (port != nullptr) {
-            HAL_GPIO_DeInit(port, mask);
-        }
+        QNO::LockGuard guard(pwm_mutex);
+        if (!guard) return;
+        stopPWMGeneratorUnlocked(pin);
     }
 }

@@ -1,4 +1,5 @@
 #include "qno_gpio.hpp"
+#include "qno_lock.hpp"
 
 #include <array>
 #include <bit>
@@ -54,6 +55,7 @@ namespace {
     };
 
     ExtiSlot exti_slots[16]{};
+    QNO::Mutex gpio_cfg_mutex{};
 
     constexpr uint8_t maskToLine(uint16_t mask) {
         return (mask != 0U) ? static_cast<uint8_t>(std::countr_zero(mask)) : 16U;
@@ -69,9 +71,38 @@ namespace {
             exti_slots[line].isr(exti_slots[line].arg);
         }
     }
+
+    void detachInterruptUnlocked(QNO::Pins pin) {
+        const auto [port, mask] = QNO::GPIO::getRaw(pin);
+        if (port == nullptr || mask == 0U) return;
+
+        const uint8_t line = maskToLine(mask);
+        if (line >= 16U || exti_slots[line].port != port) return;
+
+        const IRQn_Type irqn = lineToIrqn(line);
+
+        HAL_NVIC_DisableIRQ(irqn);
+        exti_slots[line] = {};
+
+        __HAL_GPIO_EXTI_CLEAR_RISING_IT(mask);
+        __HAL_GPIO_EXTI_CLEAR_FALLING_IT(mask);
+        HAL_NVIC_ClearPendingIRQ(irqn);
+
+        GPIO_InitTypeDef cfg = {
+            .Pin = mask,
+            .Mode = GPIO_MODE_INPUT,
+            .Pull = GPIO_NOPULL
+        };
+
+        HAL_GPIO_Init(port, &cfg);
+    }
 }
 
 namespace QNO::GPIO {
+    void init() {
+        gpio_cfg_mutex.init();
+    }
+
     RawPin getRaw(Pins pin) {
         const auto idx = static_cast<size_t>(pin);
         if (idx >= std::size(PinLUT)) return { nullptr, 0 };
@@ -82,6 +113,9 @@ namespace QNO::GPIO {
     void initIn(Pins pin, Pull pull) {
         const auto [port, mask] = getRaw(pin);
         if (port == nullptr) return;
+
+        QNO::LockGuard guard(gpio_cfg_mutex);
+        if (!guard) return;
 
         GPIO_InitTypeDef cfg = {
             .Pin = mask,
@@ -95,6 +129,9 @@ namespace QNO::GPIO {
     void initOut(Pins pin, OutputMode out, Logic initial, Speed slew) {
         const auto [port, mask] = getRaw(pin);
         if (port == nullptr) return;
+
+        QNO::LockGuard guard(gpio_cfg_mutex);
+        if (!guard) return;
 
         HAL_GPIO_WritePin(port, mask, static_cast<GPIO_PinState>(initial));
 
@@ -111,6 +148,9 @@ namespace QNO::GPIO {
     void release(Pins pin) {
         const auto [port, mask] = getRaw(pin);
         if (port == nullptr) return;
+
+        QNO::LockGuard guard(gpio_cfg_mutex);
+        if (!guard) return;
 
         const uint8_t line = maskToLine(mask);
         if (line < 16U && exti_slots[line].port == port) {
@@ -150,8 +190,11 @@ namespace QNO::GPIO {
         const auto [port, mask] = getRaw(pin);
         if (port == nullptr || mask == 0U) return;
 
+        QNO::LockGuard guard(gpio_cfg_mutex);
+        if (!guard) return;
+
         if (isr == nullptr) {
-            detachInterrupt(pin);
+            detachInterruptUnlocked(pin);
             return;
         }
 
@@ -181,28 +224,9 @@ namespace QNO::GPIO {
     }
 
     void detachInterrupt(Pins pin) {
-        const auto [port, mask] = getRaw(pin);
-        if (port == nullptr || mask == 0U) return;
-
-        const uint8_t line = maskToLine(mask);
-        if (line >= 16U || exti_slots[line].port != port) return;
-
-        const IRQn_Type irqn = lineToIrqn(line);
-
-        HAL_NVIC_DisableIRQ(irqn);
-        exti_slots[line] = {};
-
-        __HAL_GPIO_EXTI_CLEAR_RISING_IT(mask);
-        __HAL_GPIO_EXTI_CLEAR_FALLING_IT(mask);
-        HAL_NVIC_ClearPendingIRQ(irqn);
-
-        GPIO_InitTypeDef cfg = {
-            .Pin  = mask,
-            .Mode = GPIO_MODE_INPUT,
-            .Pull = GPIO_NOPULL
-        };
-    
-        HAL_GPIO_Init(port, &cfg);
+        QNO::LockGuard guard(gpio_cfg_mutex);
+        if (!guard) return;
+        detachInterruptUnlocked(pin);
     }
 }
 

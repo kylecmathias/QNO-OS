@@ -99,6 +99,8 @@ namespace QNO::GPIO {
         uint16_t mask;
     };
 
+    void init(); //initializes internal GPIO config mutex (called by qno_boot)
+
     void initIn(Pins pin, Pull pull = Pull::NOPULL); //initialize a pin as digital in with the arduino pin number and pull
     void initOut(Pins pin, OutputMode out = OutputMode::PUSHPULL, Logic initial = Logic::LOW, Speed slew = Speed::LOW); //initialize a pin as digital out with arduino pin number, output mode, starting logic level, and switching speed
     void release(Pins pin); //deinitialize a pin with arduino pin number

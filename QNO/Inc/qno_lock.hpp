@@ -56,6 +56,7 @@ namespace QNO {
 
             bool wait(int32_t timeout = WAIT_FOREVER);
             bool post();
+            bool waitFromISR();
             bool postFromISR();
     };
 

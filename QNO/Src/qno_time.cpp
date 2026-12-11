@@ -1,4 +1,5 @@
 #include "qno_time.hpp"
+#include "qno_lock.hpp"
 
 #include <cstdint>
 #include <atomic>
@@ -11,6 +12,7 @@ inline constexpr uint32_t RTC_VALID_NUMBER = 0x32F2A55A;
 inline constexpr uint32_t RTC_BACKUP_REG = RTC_BKP_DR24;
 
 static std::atomic<uint32_t> tim2_overflow{0}; //us
+static QNO::Mutex rtc_mutex{};
 
 
 void qno_tim2_overflow(void) {
@@ -19,6 +21,10 @@ void qno_tim2_overflow(void) {
 
 
 namespace QNO::Time {
+    void init() {
+        rtc_mutex.init();
+    }
+
     uint64_t millis() {
         return static_cast<uint64_t>(micros() / 1000ULL);
     }
@@ -43,6 +49,9 @@ namespace QNO::Time {
     }
 
     bool setRTC(const DateTime& current_dt) {
+        QNO::LockGuard guard(rtc_mutex);
+        if (!guard) return false;
+
         RTC_TimeTypeDef rtc_time = {
             .Hours = current_dt.hour,
             .Minutes = current_dt.minute,
@@ -72,6 +81,9 @@ namespace QNO::Time {
     }
 
     DateTime getRTC() {
+        QNO::LockGuard guard(rtc_mutex);
+        if (!guard) return {};
+
         RTC_TimeTypeDef rtc_time{};
         RTC_DateTypeDef rtc_date{};
 

@@ -1,10 +1,16 @@
 #pragma once
 
+#include "qno_config.hpp"
+#include "qno_lock.hpp"
+
 #include <cstdio>
 
 #include "stm32u5xx_hal.h"
 
 namespace Logging {
+    void init(); //initializes internal UART stdio mutexes (called by qno_boot)
+
+    #ifdef ENABLE_LOGGING
     constexpr const char* Reset = "\033[0m";
     constexpr const char* Cyan = "\033[36m";
     constexpr const char* Yellow = "\033[33m";         
@@ -29,6 +35,22 @@ namespace Logging {
         __disable_irq();
         while (true);
     }
+
+
+    #else
+    inline void LOG(const char* text) { (void)text; }
+
+    inline void WARN(const char* text) { (void)text; }
+
+    inline void CRITICAL(const char* text) { (void)text; }
+
+    [[noreturn]] inline void FATAL(const char* text) {
+        (void)text;
+        __disable_irq();
+        while (true);
+    }
+
+    #endif /* #ifdef ENABLE_LOGGING */
 }
 
 using Logging::LOG;

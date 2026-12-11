@@ -25,6 +25,8 @@ namespace QNO::Time {
         uint8_t weekday; //1-7
     };
 
+    void init(); //initializes internal RTC mutex (called by qno_boot)
+
     uint64_t millis(); //number of milliseconds since the program started
     uint64_t micros(); //number of microseconds since the program started
 
