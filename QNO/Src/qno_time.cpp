@@ -8,11 +8,13 @@
 #include "tim.h"
 #include "rtc.h"
 
-inline constexpr uint32_t RTC_VALID_NUMBER = 0x32F2A55A;
-inline constexpr uint32_t RTC_BACKUP_REG = RTC_BKP_DR24;
+namespace {
+    inline constexpr uint32_t RTC_VALID_NUMBER = 0x32F2A55A;
+    inline constexpr uint32_t RTC_BACKUP_REG = RTC_BKP_DR24;
 
-static std::atomic<uint32_t> tim2_overflow{0}; //us
-static QNO::Mutex rtc_mutex{};
+    std::atomic<uint32_t> tim2_overflow{0}; //us
+    QNO::Mutex rtc_mutex{};
+}
 
 
 void qno_tim2_overflow(void) {

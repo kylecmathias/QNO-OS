@@ -14,12 +14,12 @@
 #include "tim.h"
 
 namespace {
-    constexpr uint32_t MAX_WAVE_SAMPLES = 256U;
-    constexpr uint32_t MIN_WAVE_SAMPLES = 16U;
-    constexpr uint32_t MAX_DAC_SAMPLE_RATE = 1000000U; //hz
-    constexpr float VREF_DEFAULT = 3300.0f; //3v3
-    constexpr double TWO_PI = 6.28318530717958647692;
-    constexpr uint32_t MAX_PWM_ARR = 65534U; 
+    inline constexpr uint32_t MAX_WAVE_SAMPLES = 256U;
+    inline constexpr uint32_t MIN_WAVE_SAMPLES = 16U;
+    inline constexpr uint32_t MAX_DAC_SAMPLE_RATE = 1000000U; //hz
+    inline constexpr float VREF_DEFAULT = 3300.0f; //3v3
+    inline constexpr double TWO_PI = 6.28318530717958647692;
+    inline constexpr uint32_t MAX_PWM_ARR = 65534U; 
 
     enum class PWMTimerID : uint8_t {
         TIM_1 = 0,

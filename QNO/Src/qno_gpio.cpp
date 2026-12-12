@@ -46,7 +46,7 @@ namespace {
 
     static_assert(std::size(PinLUT) == static_cast<size_t>(QNO::Pins::COUNT), "PinLUT must match QNO::Pins");
 
-    constexpr uint32_t EXTI_IRQ_PRIORITY = 6U;
+    inline constexpr uint32_t EXTI_IRQ_PRIORITY = 6U;
 
     struct ExtiSlot {
         void (*isr)(void*) = nullptr;

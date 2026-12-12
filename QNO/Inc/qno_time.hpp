@@ -1,6 +1,8 @@
 #pragma once
 
-#include <stdint.h>
+#ifdef __cplusplus
+#include <cstdint>
+#endif /* #ifdef __cplusplus */
 
 #ifdef __cplusplus
 extern "C" {

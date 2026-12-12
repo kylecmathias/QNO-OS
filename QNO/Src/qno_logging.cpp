@@ -9,7 +9,7 @@
 #include "usart.h"
 
 namespace {
-    constexpr uint32_t UART_TX_TIMEOUT_MS = 100U;
+    inline constexpr uint32_t UART_TX_TIMEOUT_MS = 100U;
 
     QNO::Mutex uart_tx_mutex{};
     QNO::Mutex uart_rx_mutex{};
