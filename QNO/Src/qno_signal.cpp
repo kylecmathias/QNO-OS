@@ -1,5 +1,6 @@
 #include "qno_signal.hpp"
 #include "qno_lock.hpp"
+#include "qno_logging.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,7 +20,12 @@ namespace {
     inline constexpr uint32_t MAX_DAC_SAMPLE_RATE = 1000000U; //hz
     inline constexpr float VREF_DEFAULT = 3300.0f; //3v3
     inline constexpr double TWO_PI = 6.28318530717958647692;
-    inline constexpr uint32_t MAX_PWM_ARR = 65534U; 
+    inline constexpr uint32_t MAX_PWM_ARR = 65534U;
+
+    static_assert(MIN_WAVE_SAMPLES >= 2U && MIN_WAVE_SAMPLES <= MAX_WAVE_SAMPLES, "Invalid DAC wave sample bounds");
+    static_assert(QNO::Signal::DAC_12_MAX == 4095U, "DAC_12_MAX must match 12-bit DAC resolution");
+    static_assert(QNO::Signal::PWM_DUTY_MAX > 0U, "PWM_DUTY_MAX must be > 0");
+    static_assert(MAX_PWM_ARR <= 65535U, "MAX_PWM_ARR must fit in 16-bit timer ARR");
 
     enum class PWMTimerID : uint8_t {
         TIM_1 = 0,
@@ -455,11 +461,18 @@ namespace QNO::Signal {
         adc_mutex.init();
         dac_mutex.init();
         pwm_mutex.init();
+        initialized = true;
     }
 
     void initIn(Pins pin) {
+        QNO_CHECK_CRITICAL(initialized, "Signal::initIn: Signal not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "Signal::initIn: cannot be called from ISR");
+
         uint32_t adc_ch = 0;
-        if (!pinToADCChannel(pin, adc_ch)) return;
+        if (!pinToADCChannel(pin, adc_ch)) {
+            QNO_CHECK_CRITICAL(false, "Signal::initIn: pin does not support ADC");
+            return;
+        }
 
         uint32_t dac_ch = 0;
         if (pinToDACChannel(pin, dac_ch)) {
@@ -478,8 +491,16 @@ namespace QNO::Signal {
     }
 
     void initOut(Pins pin, uint16_t initial) {
+        QNO_CHECK_CRITICAL(initialized, "Signal::initOut: Signal not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "Signal::initOut: cannot be called from ISR");
+
         uint32_t dac_ch = 0;
-        if (!pinToDACChannel(pin, dac_ch)) return;
+        if (!pinToDACChannel(pin, dac_ch)) {
+            QNO_CHECK_CRITICAL(false, "Signal::initOut: pin does not support DAC (A0/A1 only)");
+            return;
+        }
+
+        QNO_CHECK_WARN(initial <= DAC_12_MAX, "Signal::initOut: initial value clamped to DAC_12_MAX");
 
         QNO::LockGuard guard(dac_mutex);
         if (!guard) return;
@@ -496,8 +517,16 @@ namespace QNO::Signal {
     }
 
     void analogOut(Pins pin, uint16_t value) {
+        QNO_CHECK_CRITICAL(initialized, "Signal::analogOut: Signal not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "Signal::analogOut: cannot be called from ISR");
+
         uint32_t dac_ch = 0;
-        if (!pinToDACChannel(pin, dac_ch)) return;
+        if (!pinToDACChannel(pin, dac_ch)) {
+            QNO_CHECK_CRITICAL(false, "Signal::analogOut: pin does not support DAC (A0/A1 only)");
+            return;
+        }
+
+        QNO_CHECK_WARN(value <= DAC_12_MAX, "Signal::analogOut: value clamped to DAC_12_MAX");
 
         QNO::LockGuard guard(dac_mutex);
         if (!guard) return;
@@ -507,8 +536,14 @@ namespace QNO::Signal {
     }
 
     uint16_t analogIn(Pins pin) {
+        QNO_CHECK_CRITICAL(initialized, "Signal::analogIn: Signal not initialized", ADC_INVALID);
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "Signal::analogIn: cannot be called from ISR", ADC_INVALID);
+
         uint32_t adc_ch = 0;
-        if (!pinToADCChannel(pin, adc_ch)) return ADC_INVALID;
+        if (!pinToADCChannel(pin, adc_ch)) {
+            QNO_CHECK_CRITICAL(false, "Signal::analogIn: pin does not support ADC", ADC_INVALID);
+            return ADC_INVALID;
+        }
 
         QNO::LockGuard guard(adc_mutex);
         if (!guard) return ADC_INVALID;
@@ -516,11 +551,17 @@ namespace QNO::Signal {
         verifyADCCalibration();
         selectADCChannel(adc_ch);
 
-        if (HAL_ADC_Start(&hadc1) != HAL_OK) return ADC_INVALID;
+        if (HAL_ADC_Start(&hadc1) != HAL_OK) {
+            QNO_CHECK_WARN(false, "Signal::analogIn: HAL_ADC_Start failed");
+            return ADC_INVALID;
+        }
 
         uint16_t result = ADC_INVALID;
         if (HAL_ADC_PollForConversion(&hadc1, 10U) == HAL_OK) {
             result = static_cast<uint16_t>(HAL_ADC_GetValue(&hadc1));
+        }
+        else {
+            QNO_CHECK_WARN(false, "Signal::analogIn: ADC conversion timed out");
         }
 
         HAL_ADC_Stop(&hadc1);
@@ -528,8 +569,16 @@ namespace QNO::Signal {
     }
 
     void analogGenerator(Pins pin, Waveform wave, uint32_t frequency, uint16_t amplitude, float phase, float offset) {
+        QNO_CHECK_CRITICAL(initialized, "Signal::analogGenerator: Signal not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "Signal::analogGenerator: cannot be called from ISR");
+
         uint32_t dac_ch = 0;
-        if (!pinToDACChannel(pin, dac_ch)) return;
+        if (!pinToDACChannel(pin, dac_ch)) {
+            QNO_CHECK_CRITICAL(false, "Signal::analogGenerator: pin does not support DAC (A0/A1 only)");
+            return;
+        }
+
+        QNO_CHECK_WARN(amplitude <= DAC_12_MAX, "Signal::analogGenerator: amplitude clamped to DAC_12_MAX");
 
         QNO::LockGuard guard(dac_mutex);
         if (!guard) return;
@@ -538,6 +587,8 @@ namespace QNO::Signal {
             stopAnalogGeneratorUnlocked(pin);
             return;
         }
+
+        QNO_CHECK_WARN(frequency <= (MAX_DAC_SAMPLE_RATE / MIN_WAVE_SAMPLES), "Signal::analogGenerator: frequency exceeds max DAC sample rate");
 
         const size_t idx = DACChannelIndex(dac_ch);
 
@@ -551,7 +602,10 @@ namespace QNO::Signal {
         fillWaveBuffer(dac_wave_buf[idx], num_samples, wave, amplitude, phase, offset);
 
         setPinAnalog(pin);
-        if (!verifyDACDMA(idx)) return;
+        if (!verifyDACDMA(idx)) {
+            QNO_CHECK_CRITICAL(false, "Signal::analogGenerator: failed to link DAC DMA");
+            return;
+        }
 
         configureDACChannel(dac_ch, DAC_TRIGGER_T7_TRGO);
         configureTim7SampleRate(sample_rate_hz);
@@ -560,11 +614,20 @@ namespace QNO::Signal {
             dac_gen_active[idx] = true;
             HAL_TIM_Base_Start(&htim7);
         }
+        else {
+            QNO_CHECK_CRITICAL(false, "Signal::analogGenerator: HAL_DAC_Start_DMA failed");
+        }
     }
 
     void PWMGenerator(Pins pin, uint32_t duty, uint32_t frequency) {
+        QNO_CHECK_CRITICAL(initialized, "Signal::PWMGenerator: Signal not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "Signal::PWMGenerator: cannot be called from ISR");
+
         PWMPinMap map{};
-        if (!pinToPWMMap(pin, map)) return;
+        if (!pinToPWMMap(pin, map)) {
+            QNO_CHECK_CRITICAL(false, "Signal::PWMGenerator: pin does not support PWM");
+            return;
+        }
 
         QNO::LockGuard guard(pwm_mutex);
         if (!guard) return;
@@ -577,7 +640,10 @@ namespace QNO::Signal {
         const auto [port, mask] = GPIO::getRaw(pin);
         if (port == nullptr) return;
 
-        if (!configurePWMTimer(map.timer, frequency)) return;
+        if (!configurePWMTimer(map.timer, frequency)) {
+            QNO_CHECK_CRITICAL(false, "Signal::PWMGenerator: timer configuration failed");
+            return;
+        }
 
         auto& state = pwm_timers[static_cast<size_t>(map.timer)];
         const uint32_t pulse = dutyToPulse(duty, state.arr);
@@ -608,6 +674,7 @@ namespace QNO::Signal {
         };
 
         if (HAL_TIM_PWM_ConfigChannel(&state.handle, &oc_cfg, map.channel) != HAL_OK) {
+            QNO_CHECK_CRITICAL(false, "Signal::PWMGenerator: HAL_TIM_PWM_ConfigChannel failed");
             return;
         }
 
@@ -619,15 +686,36 @@ namespace QNO::Signal {
             state.ch_active[map.channel_idx] = true;
             state.ch_duty[map.channel_idx] = duty;
         }
+        else {
+            QNO_CHECK_CRITICAL(false, "Signal::PWMGenerator: failed to start PWM channel");
+        }
     }
 
     void stopAnalogGenerator(Pins pin) {
+        QNO_CHECK_CRITICAL(initialized, "Signal::stopAnalogGenerator: Signal not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "Signal::stopAnalogGenerator: cannot be called from ISR");
+
+        uint32_t dac_ch = 0;
+        if (!pinToDACChannel(pin, dac_ch)) {
+            QNO_CHECK_CRITICAL(false, "Signal::stopAnalogGenerator: pin does not support DAC (A0/A1 only)");
+            return;
+        }
+
         QNO::LockGuard guard(dac_mutex);
         if (!guard) return;
         stopAnalogGeneratorUnlocked(pin);
     }
 
     void stopPWMGenerator(Pins pin) {
+        QNO_CHECK_CRITICAL(initialized, "Signal::stopPWMGenerator: Signal not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "Signal::stopPWMGenerator: cannot be called from ISR");
+
+        PWMPinMap map{};
+        if (!pinToPWMMap(pin, map)) {
+            QNO_CHECK_CRITICAL(false, "Signal::stopPWMGenerator: pin does not support PWM");
+            return;
+        }
+
         QNO::LockGuard guard(pwm_mutex);
         if (!guard) return;
         stopPWMGeneratorUnlocked(pin);

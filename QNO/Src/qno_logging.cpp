@@ -1,4 +1,6 @@
 #include "qno_logging.hpp"
+#include "qno_hooks.hpp"
+#include "qno_lock.hpp"
 
 #include <cstdint>
 
@@ -13,7 +15,7 @@ namespace {
 
     QNO::Mutex uart_tx_mutex{};
     QNO::Mutex uart_rx_mutex{};
-    
+
     bool initialized = false;
 
     bool canUseMutex() {
@@ -37,9 +39,41 @@ namespace {
 namespace Logging {
     void init() {
         if (initialized) return;
-        
+
         uart_tx_mutex.init();
         uart_rx_mutex.init();
+        initialized = true;
+    }
+
+    [[noreturn]] void FATAL(const char* text) {
+        __disable_irq();
+
+    #ifdef ENABLE_LOGGING
+        const uint32_t caller = reinterpret_cast<uint32_t>(__builtin_return_address(0));
+
+        QNO::Panic::puts("\n");
+        QNO::Panic::puts(Red);
+        QNO::Panic::puts("[FATAL]: ");
+        QNO::Panic::puts(text != nullptr ? text : "<null>");
+        QNO::Panic::puts(Reset);
+        QNO::Panic::puts("\n  Caller = ");
+        QNO::Panic::putHex(caller);
+
+        if (xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED) {
+            QNO::Panic::puts("  Task = ");
+            QNO::Panic::putsBounded(pcTaskGetName(nullptr), configMAX_TASK_NAME_LEN);
+        }
+
+        QNO::Panic::puts("\n  Heap   = ");
+        QNO::Panic::putUint(xPortGetFreeHeapSize());
+        QNO::Panic::puts(" B free (min ever: ");
+        QNO::Panic::putUint(xPortGetMinimumEverFreeHeapSize());
+        QNO::Panic::puts(" B)\n");
+    #else
+        (void)text;
+    #endif
+
+        QNO::Panic::halt();
     }
 }
 

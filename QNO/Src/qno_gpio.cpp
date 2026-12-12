@@ -1,5 +1,6 @@
 #include "qno_gpio.hpp"
 #include "qno_lock.hpp"
+#include "qno_logging.hpp"
 
 #include <array>
 #include <bit>
@@ -47,6 +48,7 @@ namespace {
     static_assert(std::size(PinLUT) == static_cast<size_t>(QNO::Pins::COUNT), "PinLUT must match QNO::Pins");
 
     inline constexpr uint32_t EXTI_IRQ_PRIORITY = 6U;
+    static_assert(EXTI_IRQ_PRIORITY < (1U << __NVIC_PRIO_BITS), "EXTI_IRQ_PRIORITY exceeds NVIC priority bits");
 
     struct ExtiSlot {
         void (*isr)(void*) = nullptr;
@@ -55,8 +57,9 @@ namespace {
     };
 
     ExtiSlot exti_slots[16]{};
+    static_assert(std::size(exti_slots) == 16U, "STM32U5 has 16 GPIO EXTI lines");
+
     QNO::Mutex gpio_cfg_mutex{};
-    
     bool initialized = false;
 
     constexpr uint8_t maskToLine(uint16_t mask) {
@@ -103,8 +106,9 @@ namespace {
 namespace QNO::GPIO {
     void init() {
         if (initialized) return;
-        
+
         gpio_cfg_mutex.init();
+        initialized = true;
     }
 
     RawPin getRaw(Pins pin) {
@@ -115,7 +119,11 @@ namespace QNO::GPIO {
     }
 
     void initIn(Pins pin, Pull pull) {
+        QNO_CHECK_CRITICAL(initialized, "GPIO::initIn: GPIO not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "GPIO::initIn: cannot be called from ISR");
+
         const auto [port, mask] = getRaw(pin);
+        QNO_CHECK_CRITICAL(port != nullptr, "GPIO::initIn: invalid pin");
         if (port == nullptr) return;
 
         QNO::LockGuard guard(gpio_cfg_mutex);
@@ -131,7 +139,11 @@ namespace QNO::GPIO {
     }
 
     void initOut(Pins pin, OutputMode out, Logic initial, Speed slew) {
+        QNO_CHECK_CRITICAL(initialized, "GPIO::initOut: GPIO not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "GPIO::initOut: cannot be called from ISR");
+
         const auto [port, mask] = getRaw(pin);
+        QNO_CHECK_CRITICAL(port != nullptr, "GPIO::initOut: invalid pin");
         if (port == nullptr) return;
 
         QNO::LockGuard guard(gpio_cfg_mutex);
@@ -150,7 +162,11 @@ namespace QNO::GPIO {
     }
 
     void release(Pins pin) {
+        QNO_CHECK_CRITICAL(initialized, "GPIO::release: GPIO not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "GPIO::release: cannot be called from ISR");
+
         const auto [port, mask] = getRaw(pin);
+        QNO_CHECK_CRITICAL(port != nullptr, "GPIO::release: invalid pin");
         if (port == nullptr) return;
 
         QNO::LockGuard guard(gpio_cfg_mutex);
@@ -171,27 +187,46 @@ namespace QNO::GPIO {
 
     void digitalOut(Pins pin, Logic val) {
         const auto [port, mask] = getRaw(pin);
-        if (port == nullptr) return;
+        if (port == nullptr) {
+            if (__get_IPSR() == 0U) {
+                QNO_CHECK_CRITICAL(false, "GPIO::digitalOut: invalid pin");
+            }
+            return;
+        }
 
         HAL_GPIO_WritePin(port, mask, static_cast<GPIO_PinState>(val));
     }
 
     Logic digitalIn(Pins pin) {
         const auto [port, mask] = getRaw(pin);
-        if (port == nullptr) return Logic::LOW;
+        if (port == nullptr) {
+            if (__get_IPSR() == 0U) {
+                QNO_CHECK_CRITICAL(false, "GPIO::digitalIn: invalid pin", Logic::LOW);
+            }
+            return Logic::LOW;
+        }
 
         return static_cast<Logic>(HAL_GPIO_ReadPin(port, mask));
     }
 
     void digitalToggle(Pins pin) {
         const auto [port, mask] = getRaw(pin);
-        if (port == nullptr) return;
+        if (port == nullptr) {
+            if (__get_IPSR() == 0U) {
+                QNO_CHECK_CRITICAL(false, "GPIO::digitalToggle: invalid pin");
+            }
+            return;
+        }
 
         HAL_GPIO_TogglePin(port, mask);
     }
 
     void attachInterrupt(Pins pin, void (*isr)(void*), Edge edge, void* arg, Pull pull) {
+        QNO_CHECK_CRITICAL(initialized, "GPIO::attachInterrupt: GPIO not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "GPIO::attachInterrupt: cannot be called from ISR");
+
         const auto [port, mask] = getRaw(pin);
+        QNO_CHECK_CRITICAL(port != nullptr && mask != 0U, "GPIO::attachInterrupt: invalid pin");
         if (port == nullptr || mask == 0U) return;
 
         QNO::LockGuard guard(gpio_cfg_mutex);
@@ -203,7 +238,11 @@ namespace QNO::GPIO {
         }
 
         const uint8_t line = maskToLine(mask);
+        QNO_CHECK_CRITICAL(line < 16U, "GPIO::attachInterrupt: invalid EXTI line");
         if (line >= 16U) return;
+
+        QNO_CHECK_WARN(exti_slots[line].isr == nullptr || exti_slots[line].port == port,
+                       "GPIO::attachInterrupt: EXTI line conflict with another GPIO port (overwriting)");
 
         const IRQn_Type irqn = lineToIrqn(line);
 
@@ -228,6 +267,13 @@ namespace QNO::GPIO {
     }
 
     void detachInterrupt(Pins pin) {
+        QNO_CHECK_CRITICAL(initialized, "GPIO::detachInterrupt: GPIO not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "GPIO::detachInterrupt: cannot be called from ISR");
+
+        const auto [port, mask] = getRaw(pin);
+        QNO_CHECK_CRITICAL(port != nullptr, "GPIO::detachInterrupt: invalid pin");
+        if (port == nullptr) return;
+
         QNO::LockGuard guard(gpio_cfg_mutex);
         if (!guard) return;
         detachInterruptUnlocked(pin);

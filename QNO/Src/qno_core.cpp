@@ -8,6 +8,7 @@
 #include "qno_logging.hpp"
 #include "qno_main.hpp"
 #include "qno_signal.hpp"
+#include "qno_sys.hpp"
 #include "qno_time.hpp"
 #include "qno_leds.hpp"
 
@@ -27,6 +28,8 @@ void qno_task(void*) {
 }
 
 void qno_boot(void) {
+    QNO::Sys::init();
+
     __HAL_TIM_CLEAR_FLAG(&htim2, TIM_FLAG_UPDATE);
     HAL_TIM_Base_Start_IT(&htim2);
 
@@ -36,8 +39,9 @@ void qno_boot(void) {
     QNO::Signal::init();
     QNO::LED::init();
 
-    TaskHandle_t main_task_handle = nullptr;
-    main_task_handle = xTaskCreateStatic(qno_task, "user program", MAIN_STACK_DEPTH, (void*) 1, MAIN_PRIORITY, main_stack, &main_tcb);
+    [[maybe_unused]] TaskHandle_t main_task_handle = xTaskCreateStatic(qno_task, "user program", MAIN_STACK_DEPTH, (void*) 1, MAIN_PRIORITY, main_stack, &main_tcb);
+    QNO_CHECK_FATAL(main_task_handle != nullptr, "qno_boot: failed to create main task");
     vTaskStartScheduler();
+    QNO_CHECK_FATAL(false, "qno_boot: scheduler exited unexpectedly");
 }
 

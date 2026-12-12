@@ -1,5 +1,6 @@
 #include "qno_leds.hpp"
 #include "qno_lock.hpp"
+#include "qno_logging.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -16,6 +17,10 @@ namespace {
     inline constexpr uint8_t BAM_BITS = 5U;
     inline constexpr uint8_t BAM_SHIFT = 8U - BAM_BITS;
     inline constexpr uint32_t BASE_SLOT_US = 24U;
+
+    static_assert(MATRIX_LEDS <= static_cast<uint32_t>(MATRIX_PINS) * (MATRIX_PINS - 1U), "Charlieplex pin count cannot address MATRIX_LEDS");
+    static_assert(BAM_BITS >= 1U && BAM_BITS <= 8U, "BAM_BITS must be between 1 and 8");
+    static_assert(((BASE_SLOT_US << (BAM_BITS - 1U)) - 1U) <= 0xFFFFU, "Max BAM slot ARR overflows 16-bit TIM16");
 
     struct LEDPair {
         uint8_t anode;
@@ -51,6 +56,7 @@ namespace {
     }
 
     inline constexpr auto MATRIX_LUT = makeMatrixLUT();
+    static_assert(MATRIX_LUT.size() == MATRIX_LEDS, "MATRIX_LUT size mismatch");
 
     QNO::Mutex led_mutex{};
     QNO::LED::LEDMatrix matrix{};
@@ -161,6 +167,9 @@ namespace QNO::LED {
     }
 
     void matrixUpdate(const LEDMatrix& mat) {
+        QNO_CHECK_CRITICAL(initialized, "LED::matrixUpdate: LED not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "LED::matrixUpdate: cannot be called from ISR");
+
         LockGuard guard(led_mutex);
         if (!guard) return;
 
@@ -170,6 +179,9 @@ namespace QNO::LED {
     }
 
     void setMatrixLED(uint8_t column, uint8_t row, uint8_t pwm) {
+        QNO_CHECK_CRITICAL(initialized, "LED::setMatrixLED: LED not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "LED::setMatrixLED: cannot be called from ISR");
+        QNO_CHECK_CRITICAL(row < LED_MATRIX_ROWS && column < LED_MATRIX_COLS, "LED::setMatrixLED: coordinates out of bounds");
         if (row >= LED_MATRIX_ROWS || column >= LED_MATRIX_COLS) return;
 
         LockGuard guard(led_mutex);
@@ -182,10 +194,17 @@ namespace QNO::LED {
     }
 
     void clearMatrix() {
+        QNO_CHECK_CRITICAL(initialized, "LED::clearMatrix: LED not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "LED::clearMatrix: cannot be called from ISR");
         matrixUpdate({});
     }
 
     void updateRGBLED(RGBLED led, RGBChannels channels) {
+        QNO_CHECK_CRITICAL(initialized, "LED::updateRGBLED: LED not initialized");
+        QNO_CHECK_CRITICAL(__get_IPSR() == 0U, "LED::updateRGBLED: cannot be called from ISR");
+        QNO_CHECK_CRITICAL(led == RGBLED::LED3 || led == RGBLED::LED4, "LED::updateRGBLED: invalid RGBLED");
+        if (led != RGBLED::LED3 && led != RGBLED::LED4) return;
+
         QNO::LockGuard guard(led_mutex);
         if (!guard) return;
 
