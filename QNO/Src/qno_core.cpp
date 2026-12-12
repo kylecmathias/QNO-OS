@@ -9,6 +9,7 @@
 #include "qno_main.hpp"
 #include "qno_signal.hpp"
 #include "qno_time.hpp"
+#include "qno_leds.hpp"
 
 #include "stm32u5xx_hal.h"
 #include "tim.h"
@@ -33,6 +34,7 @@ void qno_boot(void) {
     QNO::Time::init();
     QNO::GPIO::init();
     QNO::Signal::init();
+    QNO::LED::init();
 
     TaskHandle_t main_task_handle = nullptr;
     main_task_handle = xTaskCreateStatic(qno_task, "user program", MAIN_STACK_DEPTH, (void*) 1, MAIN_PRIORITY, main_stack, &main_tcb);

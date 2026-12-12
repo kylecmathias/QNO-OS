@@ -42,6 +42,7 @@
 /* USER CODE BEGIN Includes */
 #include "qno_core.hpp"
 #include "qno_time.hpp"
+#include "qno_leds.hpp"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -135,6 +136,9 @@ int main(void)
   MX_SAI1_Init();
   MX_SPI3_Init();
   MX_DAC1_Init();
+  MX_TIM5_Init();
+  MX_TIM8_Init();
+  MX_TIM16_Init();
   /* USER CODE BEGIN 2 */
   qno_boot();
   /* USER CODE END 2 */
@@ -290,6 +294,11 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
   if (htim->Instance == TIM2)
   {
     qno_tim2_overflow();
+  }
+
+  if (htim->Instance == TIM16)
+  {
+    qno_led_matrix_isr();
   }
 
   /* USER CODE END Callback 1 */

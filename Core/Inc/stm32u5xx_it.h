@@ -64,6 +64,7 @@ void TIM2_IRQHandler(void);
 void TIM6_IRQHandler(void);
 void TIM7_IRQHandler(void);
 void LPUART1_IRQHandler(void);
+void TIM16_IRQHandler(void);
 void SPI3_IRQHandler(void);
 void DCMI_PSSI_IRQHandler(void);
 /* USER CODE BEGIN EFP */
