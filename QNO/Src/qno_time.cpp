@@ -14,6 +14,8 @@ namespace {
 
     std::atomic<uint32_t> tim2_overflow{0}; //us
     QNO::Mutex rtc_mutex{};
+
+    bool initialized = false;
 }
 
 
@@ -24,6 +26,8 @@ void qno_tim2_overflow(void) {
 
 namespace QNO::Time {
     void init() {
+        if (initialized) return;
+
         rtc_mutex.init();
     }
 

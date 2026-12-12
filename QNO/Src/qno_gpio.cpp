@@ -56,6 +56,8 @@ namespace {
 
     ExtiSlot exti_slots[16]{};
     QNO::Mutex gpio_cfg_mutex{};
+    
+    bool initialized = false;
 
     constexpr uint8_t maskToLine(uint16_t mask) {
         return (mask != 0U) ? static_cast<uint8_t>(std::countr_zero(mask)) : 16U;
@@ -100,6 +102,8 @@ namespace {
 
 namespace QNO::GPIO {
     void init() {
+        if (initialized) return;
+        
         gpio_cfg_mutex.init();
     }
 

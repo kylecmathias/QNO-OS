@@ -63,6 +63,8 @@ namespace {
     QNO::Mutex dac_mutex{};
     QNO::Mutex pwm_mutex{};
 
+    bool initialized = false;
+
     constexpr bool pinToADCChannel(QNO::Pins pin, uint32_t& channel) {
         switch (pin) {
             case QNO::A0: channel = ADC_CHANNEL_9; return true; // PA4
@@ -187,7 +189,7 @@ namespace {
             __HAL_TIM_SET_PRESCALER(&state.handle, psc);
             __HAL_TIM_SET_AUTORELOAD(&state.handle, arr);
 
-            for (uint8_t i = 0U; i < 4U; ++i) {
+            for (uint8_t i = 0U; i < 4U; i++) {
                 if (state.ch_active[i]) {
                     __HAL_TIM_SET_COMPARE(&state.handle, indexToTimChannel(i), dutyToPulse(state.ch_duty[i], arr));
                 }
@@ -359,13 +361,13 @@ namespace {
         if (wave == QNO::Signal::Waveform::SINE) {
             verifyCordicConfig();
 
-            for (uint32_t i = 0; i < num_samples; ++i) {
+            for (size_t i = 0; i < num_samples; i++) {
                 cordic_in_buf[i] = static_cast<int32_t>(phase_start + (i * phase_step));
             }
 
             HAL_CORDIC_Calculate(&hcordic, cordic_in_buf, cordic_out_buf, num_samples, 10U);
 
-            for (uint32_t i = 0; i < num_samples; ++i) {
+            for (size_t i = 0; i < num_samples; i++) {
                 const float norm = static_cast<float>(cordic_out_buf[i]) / 2147483648.0f;
                 dst[i] = scaleAndClampSample(norm, amplitude, offset_mv);
             }
@@ -373,7 +375,7 @@ namespace {
         }
 
         const float inv_n = 1.0f / static_cast<float>(num_samples);
-        for (uint32_t i = 0; i < num_samples; ++i) {
+        for (size_t i = 0; i < num_samples; i++) {
             const uint32_t phase_u32 = phase_start + (i * phase_step);
             const float u = static_cast<float>(phase_u32) / 4294967296.0f; // [0.0, 1.0)
             float norm = 0.0f;
@@ -448,6 +450,8 @@ namespace {
 
 namespace QNO::Signal {
     void init() {
+        if (initialized) return;
+
         adc_mutex.init();
         dac_mutex.init();
         pwm_mutex.init();

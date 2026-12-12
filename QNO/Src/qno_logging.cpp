@@ -13,6 +13,8 @@ namespace {
 
     QNO::Mutex uart_tx_mutex{};
     QNO::Mutex uart_rx_mutex{};
+    
+    bool initialized = false;
 
     bool canUseMutex() {
         return (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) && (__get_IPSR() == 0U);
@@ -34,6 +36,8 @@ namespace {
 
 namespace Logging {
     void init() {
+        if (initialized) return;
+        
         uart_tx_mutex.init();
         uart_rx_mutex.init();
     }
