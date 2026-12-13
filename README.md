@@ -1,28 +1,475 @@
 # QNO-OS
 
-A lightweight FreeRTOS-based embedded OS for the **STM32U585** microcontroller on the **Arduino UNO Q**.
+A lightweight **FreeRTOS** embedded OS and dual-processor IPC stack for the **STM32U585** microcontroller on the **Arduino UNO Q**. Tested and verified on live hardware.
 
 ## Overview
 
-Out of the box, the Arduino UNO Q runs Arduino sketches on top of a Zephyr RTOS layer on its onboard STM32U585 MCU. **QNO-OS** is an alternative firmware platform that replaces that stack with direct access to **FreeRTOS** and the **STM32U5 HAL**, paired with a thin **C++23** system and driver layer.
+Out of the box, the Arduino UNO Q runs Arduino sketches on top of a Zephyr RTOS layer on its onboard STM32U585 MCU (ARM Cortex-M33 @ 160 MHz, FPU, 2 MB Dual-Bank Flash, 784 KB SRAM). **QNO-OS** is an alternative firmware platform that replaces that stack with direct access to **FreeRTOS** and the **STM32U5 HAL**, paired with a thin, statically allocated **C++23** (`-fno-exceptions -fno-rtti`) system and driver layer.
 
-The goal is to keep the low-level control, transparency, and predictability of bare STM32 + FreeRTOS while still providing clean, high-level C++ abstractions for common peripherals and system services — plus a familiar `app_setup()` / `app_main()` user application entry point running as a statically allocated RTOS task.
+The goal is to keep the low-level control, transparency, and predictability of bare STM32 + FreeRTOS while providing clean, high-level C++ abstractions for peripherals, fault diagnostics, and inter-processor communication — plus a familiar `app_setup()` / `app_main()` entry point running inside a statically allocated RTOS task.
+
+On the MCU↔MPU side, QNO-OS reimplements the stock `arduino-router` MessagePack-RPC stack from scratch over `LPUART1` (**`QNO::Bridge`**, including virtual console stdio over TCP port `7500`), and introduces **`QNO::Rail`** — a custom zero-copy binary IPC and O(1) vector-table RPC protocol over the UNO Q's unused internal **12 MHz `SPI3`** lines (`/dev/spidev0.0`), complete with a native ARM64 Linux `systemd` daemon (`qno-raild`), C/C++ shared library (`libqnorail.so`), and Python 3 package (`qno_rail`).
+
+---
+
+## The Core Problem
+
+Developing deterministic, high-throughput firmware on the UNO Q's stock software stack runs into four practical bottlenecks:
+
+1. **Layered RTOS Overhead:** Zephyr abstractions sit between user code and the STM32U585, obscuring direct FreeRTOS scheduling, static memory budgets, interrupt priorities, and hardware coprocessors (GPDMA1, CORDIC, FMAC, AES, HASH, TRNG).
+2. **Slow Serial-Only RPC:** Stock MCU↔MPU communication funnels everything through MessagePack-RPC over 115200-baud UART (`LPUART1`), capping round-trip latency (~5.5 ms) and bulk binary throughput.
+3. **Unused High-Speed Interconnect:** The UNO Q wires an internal SPI bus (`/dev/spidev0.0` ↔ STM32 `SPI3`) directly between the Qualcomm Linux MPU and STM32U585, which sits idle unless driven by a dedicated DMA transport and Linux multiplexer.
+4. **Silent Hardware Faults & Blind Iteration:** Bare-metal firmware that hangs in `while (1)` on faults or lacks host-side unit tests slows down debugging and makes regressions easy to miss.
+
+**QNO-OS** addresses all four with direct FreeRTOS + HAL control, drop-in `QNO::Bridge` compatibility, the 12 MHz `QNO::Rail` SPI3 stack, Cortex-M33 register crash dumps, and a two-tier host + on-target verification suite (**5,317 total assertions**).
+
+---
 
 ## Architecture
 
-QNO-OS is organized into three main layers:
+```text
++-------------------------------------------------------------------+
+|                 Qualcomm ARM64 Linux MPU (UNO Q)                  |
+|                                                                   |
+|  User Python / C++ Apps                                           |
+|    ├── qno_rail (Python ctypes) / libqnorail.so (C++23 / C ABI)   |
+|    │       └── Unix Socket (/run/qno-rail/rail.sock)              |
+|    │               └── qno-raild (C++23 systemd daemon)           |
+|    │                       └── /dev/spidev0.0 (12 MHz SPI)        |
+|    └── arduino-router (stock service)                             |
+|            ├── Unix Socket (/var/run/arduino-router.sock)         |
+|            ├── Virtual Monitor TCP (127.0.0.1:7500)               |
+|            └── /dev/ttyHS1 (115200 baud, RTS/CTS)                 |
++----------------------------+----------------------+---------------+
+                             |                      |
+             12 MHz SPI3     |                      |  LPUART1 (115200)
+          (GPDMA1 Ch2/Ch3)   |                      |  (MsgPack-RPC + stdio)
+                             v                      v
++-------------------------------------------------------------------+
+|              STM32U585 MCU (Cortex-M33 @ 160 MHz)                 |
+|                                                                   |
+|  User Space (Src/qno_main.cpp: app_setup() / app_main())          |
+|  ---------------------------------------------------------------  |
+|  QNO C++23 System & Driver Layer (QNO/Inc, QNO/Src)               |
+|   ├── IPC/RPC: QNO::Rail (SPI3 DMA) | QNO::Bridge + QNO::MsgPack  |
+|   ├── Periph : QNO::GPIO | QNO::Signal (ADC/DAC/CORDIC/PWM)       |
+|   ├── Visual : QNO::LED (TIM5/TIM8 RGB + TIM16 8x13 BAM Matrix)   |
+|   └── Core   : QNO::Time | QNO::Lock | QNO::Sys | QNO::Logging    |
+|  ---------------------------------------------------------------  |
+|  FreeRTOS Kernel (ARM CM33 NTZ, static allocation, heap_4)        |
+|  STM32U5xx HAL + CMSIS + CubeMX Init (Core/, Drivers/)            |
++-------------------------------------------------------------------+
+```
 
-* **Hardware & Boot (`Core/`, `Drivers/`)** — STM32CubeMX-generated MCU initialization, clocks (160 MHz), interrupts, and the STM32U5 HAL / CMSIS drivers. Boots the hardware and hands execution off to `qno_boot()`.
-* **OS & Drivers (`QNO/`, `Middlewares/FreeRTOS-Kernel/`)** — FreeRTOS kernel (statically allocated core tasks and panic hooks) together with QNO's C++ system services and middle-level peripheral drivers.
-* **User Space (`Inc/`, `Src/`)** — Application code written against QNO's C++ API, FreeRTOS, and STM32 HAL directly, running inside the user task via `app_setup()` and `app_main()`.
+---
 
-## Target Hardware
+## Repository Structure
 
-* **Board:** Arduino UNO Q (onboard MCU side)
-* **MCU:** STMicroelectronics STM32U585 (ARM Cortex-M33 @ 160 MHz, FPU, 2 MB Flash, 784 KB SRAM)
-* **Kernel:** FreeRTOS (ARM CM33 non-TrustZone port)
-* **Language:** C11 (HAL / kernel) & C++23 (`-fno-exceptions -fno-rtti`)
+```text
+QNO-OS/
+├── QNO/
+│   ├── Inc/                        # Public C++23 OS & driver headers (qno_*.hpp, FreeRTOSConfig.h)
+│   └── Src/                        # Driver implementations, FreeRTOS hooks, Cortex-M33 fault dumps
+├── Linux/
+│   ├── protocol/                   # Shared 8-byte SPI wire header, CRC-16, and Unix IPC protocol
+│   ├── qno-raild/                  # C++23 systemd daemon owning /dev/spidev0.0
+│   ├── qno-rail/                   # libqnorail.so (C++23 / C ABI) + Python 3 qno_rail package
+│   ├── Makefile                    # Native aarch64 build
+│   ├── install.sh                  # Installs daemon, systemd unit, libqnorail.so, and Python pkg
+│   └── deploy.ps1                  # One-command SSH upload, remote build, and service restart
+├── Src/
+│   └── qno_main.cpp                # User application entry points: app_setup() & app_main()
+├── Inc/                            # User application headers
+├── Core/                           # STM32CubeMX clocks (160 MHz), pin mux, HAL peripheral init
+├── Drivers/                        # STM32U5xx HAL & CMSIS
+├── Middlewares/FreeRTOS-Kernel/    # FreeRTOS kernel (CM33 non-TrustZone port)
+├── Tests/
+│   ├── Unit/                       # Host-side doctest unit tests (9 suites) + STM32/RTOS fakes
+│   └── Hardware/                   # On-target UNO Q verification suite (1,614 cases) + Linux peers
+├── CMakeLists.txt                  # Firmware build (supports Src/ user app or QNO_HW_TESTS=ON)
+├── CMakePresets.json               # Debug, Release, and HwTests presets (arm-none-eabi + Ninja)
+├── flash.ps1                       # Build, OpenOCD SWD flash over SSH, and live serial monitor
+└── test.ps1                        # Unified runner for host unit tests and on-target HW tests
+```
 
-## Status
+---
 
-Early work in progress — core boot, FreeRTOS integration, panic hooks, and timing primitives are underway, with additional C++ peripheral drivers planned.
+## Under the Hood
+
+### `QNO::Rail` — 12 MHz SPI3 Binary IPC & O(1) Vector-Table RPC
+Designed as a low-latency, high-throughput companion to `QNO::Bridge`:
+* **Zero-Copy GPDMA1 Ring:** The STM32 runs `SPI3` in slave mode backed by a 16-slot circular DMA TX/RX ring (`GPDMA1` Ch2 RX / Ch3 TX). `HAL_SPI_TxRxCpltCallback` performs a sub-microsecond pointer swap and immediately re-arms the next transfer.
+* **Compact Wire Protocol:** Every SPI slot (`QNO_RAIL_SLOT_SIZE`, default `256 B`, power-of-2 from `32 B` to `512 B`) carries an 8-byte packed header (`magic = 0x524C`, `id`, `flags`, `seq`, `length`), up to `246 B` of payload, and a **CRC-16-CCITT** (`0x1021`, init `0xFFFF`) trailer. Payloads larger than one slot automatically fragment across `FLAG_FIRST` / `FLAG_MORE` / `FLAG_LAST` chunks and reassemble transparently on both sides.
+* **Two Clean Planes:**
+  * **Data Plane:** Arbitrary packed structs (`RAILDATA`), strings, or multi-KB binary blobs routed by 16-bit logical `pid` via one-shot calls (`notify`, `transmit`, `respond`) or stateful RAII `Rail::Endpoint`s (`poll`, `wait`).
+  * **RPC Plane:** O(1) 64-slot function vector table indexed by `fn_id` (`0..63`) instead of string lookups. Supports `DispatchMode::IMMEDIATE` (runs on the Rail worker task) and `DispatchMode::DEFERRED` (queued for user-task execution via `dispatch()` / `dispatchAll()`), plus fire-and-forget `trigger()`, blocking `call()`, and pipelined non-blocking `callAsync()` / `collect()` / `cancel()`.
+* **Linux Companion (`Linux/`):** `qno-raild` runs as a boot-enabled `systemd` service (~320 KB RSS) that clocks `/dev/spidev0.0` at 12 MHz with adaptive burst/idle polling and multiplexes any number of C++ or Python processes over `/run/qno-rail/rail.sock` with automatic client-disconnect cleanup.
+
+### `QNO::Bridge` & Virtual Console (`LPUART1` ↔ `arduino-router`)
+* Full MessagePack-RPC client/server (`QNO::MsgPack` + `QNO::Bridge`) speaking natively to the UNO Q's stock `arduino-router` service over `LPUART1` (115200 baud, hardware RTS/CTS).
+* Supports `provide()` / `unprovide()` / `call()` / `notify()` with variadic C++23 template packing/unpacking (automatically coercing Python `float64` ↔ MCU `float32`, ints, bools, strings, and raw binary).
+* **Seamless `printf` Console:** With `QNO_STDIO_BRIDGE_MONITOR = 1`, `_write`/`_read` route line-buffered `printf()`, `QNO::Logging`, and `stdin` over Bridge `mon/write` & `mon/read` notifications so you can stream live console output via `arduino-router` TCP port `7500` **without stopping `arduino-router`**. Fatal panics bypass FreeRTOS and dump raw polled UART bytes directly.
+
+### `QNO::Signal` & `QNO::LED`
+* **Analog & Waveforms:** 14-bit `ADC1` reads (`0..16383`), 12-bit `DAC1` outputs (`0..4095`), hardware `TIM1`/`TIM3`/`TIM4` PWM with automatic sibling-channel CCR rescaling when frequency changes on a shared timer, and continuous DMA waveform synthesis (`SINE`, `SQUARE`, `TRIANGLE`, `SAWTOOTH`, `IMPULSE`) using the **CORDIC** coprocessor + `TIM7` + `GPDMA1` → `DAC1`.
+* **Onboard LEDs & 8×13 Matrix:** `TIM5` (LED3) and `TIM8` complementary channels (LED4) drive RGB PWM; `TIM16` scans the Charlieplexed 8×13 LED matrix at ~6.7 kHz using double-buffered 5-bit Binary Angle Modulation (BAM) while preserving upper `GPIOF` (`PF11..PF15`) pin states.
+
+### `QNO::Sys`, Fault Diagnostics & Runtime Guards
+* Naked Cortex-M33 assembly fault handlers (`HardFault`, `BusFault`, `UsageFault`, `MemManage`) unwind `MSP`/`PSP` and dump stacked `R0–R3, R12, LR, PC, xPSR` plus `CFSR, HFSR, DFSR, MMFAR, BFAR` over polled UART instead of silently spinning.
+* `SCB->CCR` enables `DIV_0_TRP` (hardware divide-by-zero trapping).
+* Static compile-time checks (`static_assert` / C++23 `concepts`) plus toggleable `RUNTIME_CHECKS` guards (`QNO_CHECK_WARN`, `QNO_CHECK_CRITICAL`, `QNO_CHECK_FATAL`) protect driver entry points and ISR context boundaries.
+
+---
+
+## Usage
+
+### 1. MCU User Application (`Src/qno_main.cpp`)
+`Core/Src/main.c` initializes clocks and HAL peripherals, then hands off to `qno_boot()`, which initializes all `QNO::*` drivers and launches the statically allocated user task running `app_setup()` once and `app_main()` in a loop.
+
+```cpp
+#include "qno_main.hpp"
+
+#include <cstdio>
+#include "FreeRTOS.h"
+#include "task.h"
+
+#include "qno_bridge.hpp"
+#include "qno_leds.hpp"
+#include "qno_rail.hpp"
+#include "qno_signal.hpp"
+#include "qno_time.hpp"
+
+// Packed binary structs shared with Linux over 12 MHz SPI3 Rail
+RAILDATA SensorFrame {
+    uint32_t timestamp_ms;
+    uint16_t adc_raw;
+    uint8_t status;
+};
+
+RAILDATA ScaleArgs {
+    float value;
+    float gain;
+};
+
+static constexpr uint16_t PID_TELEMETRY = 10U;
+static constexpr uint16_t FN_SCALE_ON_LINUX = 1U;
+static constexpr uint16_t MCU_FN_READ_ADC = 10U;
+
+static uint32_t handleReadAdc() {
+    return QNO::Signal::analogIn(QNO::Pins::A2);
+}
+
+void app_setup() {
+    QNO::Signal::initIn(QNO::Pins::A2);
+    QNO::Rail::init();
+
+    // Expose an O(1) SPI3 Rail RPC callable from Linux Python/C++
+    QNO::Rail::bind(MCU_FN_READ_ADC, handleReadAdc);
+
+    // Expose a MsgPack-RPC over LPUART1 arduino-router
+    QNO::Bridge::provide("mcu/add", [](int32_t a, int32_t b) -> int32_t {
+        return a + b;
+    });
+
+    // Status LED green
+    QNO::LED::updateRGBLED(QNO::LED::RGBLED::LED3, { .R = 0, .G = 80, .B = 0 });
+    std::printf("QNO-OS user app ready.\r\n");
+}
+
+void app_main() {
+    // Stream a binary telemetry struct to Linux over SPI3
+    SensorFrame frame {
+        .timestamp_ms = static_cast<uint32_t>(QNO::Time::millis()),
+        .adc_raw = QNO::Signal::analogIn(QNO::Pins::A2),
+        .status = 1U
+    };
+    QNO::Rail::notify(frame, PID_TELEMETRY);
+
+    // Blocking RPC into Linux over SPI3 (~1.8 ms RTT)
+    float scaled = 0.0f;
+    if (QNO::Rail::call(FN_SCALE_ON_LINUX, ScaleArgs{ .value = static_cast<float>(frame.adc_raw), .gain = 0.5f }, scaled)) {
+        std::printf("Scaled ADC = %d\r\n", static_cast<int>(scaled));
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(100));
+}
+```
+
+### 2. Linux MPU Companion (`Python 3` via `qno_rail`)
+Once `Linux/deploy.ps1` has installed `qno-raild`, `libqnorail.so`, and the `qno_rail` Python package on the UNO Q:
+
+```python
+import ctypes
+from qno_rail import RailClient
+
+class SensorFrame(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [("timestamp_ms", ctypes.c_uint32), ("adc_raw", ctypes.c_uint16), ("status", ctypes.c_uint8)]
+
+class ScaleArgs(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [("value", ctypes.c_float), ("gain", ctypes.c_float)]
+
+rail = RailClient()
+ep = rail.endpoint(10)
+
+# Bind fn_id 1 so the STM32 can call into Python
+rail.bind(1, lambda a: ctypes.c_float(a.value * a.gain), arg_cls=ScaleArgs)
+
+# Call MCU fn_id 10 (live 14-bit STM32 ADC1 read over 12 MHz SPI3)
+adc = rail.call(10, ret_cls=ctypes.c_uint32)
+print("Live STM32 ADC1 A2:", adc.value)
+
+# Wait for a binary SensorFrame pushed by the STM32
+pkt = ep.wait(timeout_ms=1000, struct_cls=SensorFrame)
+if pkt:
+    print(f"t={pkt.timestamp_ms} ms, raw={pkt.adc_raw}")
+
+ep.close()
+rail.close()
+```
+
+Native C++23 clients on Linux can link directly against `-lqnorail` using [`Linux/qno-rail/include/qno_rail.hpp`](Linux/qno-rail/include/qno_rail.hpp) (or the pure C ABI in [`qno_rail_c.h`](Linux/qno-rail/include/qno_rail_c.h)).
+
+---
+
+## API Reference
+
+All `QNO::*` module `init()` routines (except `QNO::Rail::init()`) are invoked automatically during `qno_boot()` before `app_setup()` starts.
+
+### `QNO::Rail` — [`qno_rail.hpp`](QNO/Inc/qno_rail.hpp)
+High-speed binary IPC and O(1) vector-table RPC over 12 MHz `SPI3` + GPDMA1.
+
+* **Macros & Concepts:**
+  * **`RAILDATA`**: Expands to `struct [[gnu::packed]]` so user payload structs have deterministic, padding-free wire layout across STM32 and ARM64 Linux.
+  * **`RailPayload<T>`**: C++23 concept constraining typed send/receive payloads to trivially copyable scalars or packed structs that fit inside one SPI slot (`<= MAX_PAYLOAD_SIZE`, excluding pointers, C arrays, and view types).
+* **Types & Diagnostics:**
+  * **`DispatchMode`**: Controls where incoming MPU→MCU RPC handlers run — `IMMEDIATE` executes directly on the `qno_rail` worker task; `DEFERRED` queues the call until user code calls `dispatch()` / `dispatchAll()`.
+  * **`RxMeta`**: Metadata populated on received Data Plane frames (`flags`, `seq`).
+  * **`CallToken`**: Non-blocking handle returned by `callAsync()` (`slot`, `seq`, `fn_id`, `valid()`).
+  * **`Stats`**: Hardware/protocol counters (`tx_frames`, `rx_frames`, `crc_errors`, `length_errors`, `tx_drops`, `rx_drops`, `spi_errors`, `rpc_calls`, `rpc_errors`).
+* **Bus Control:**
+  * **`init()`**: Starts the `SPI3` GPDMA1 16-slot TX/RX ring and launches the `qno_rail` worker task.
+  * **`processRx()`**: Manually drains the DMA RX ring (used internally by the worker task and host unit tests).
+  * **`crc16(data)`**: Computes CRC-16-CCITT (`0x1021`, init `0xFFFF`) over a byte span.
+  * **`getStats()` / `resetStats()`**: Reads or zeroes the live `Stats` counters.
+* **Data Plane (One-Shot):**
+  * **`notify(data, pid)`**: Fire-and-forget transmission of a `RailPayload`, `std::string_view`, or arbitrary byte span (automatically multi-chunked if `> MAX_PAYLOAD_SIZE`) to logical destination `pid`.
+  * **`transmit(req, res, pid, timeout_ms)` / `transmitRaw(...)`**: Sends a request on `pid` with `FLAG_REQUEST` and blocks until the remote peer replies with a matching `seq` or `timeout_ms` expires.
+  * **`respond(pid, req_seq, reply)`**: Sends a `FLAG_RESPONSE` reply back to a peer's `transmit()` request using its sequence number (`RxMeta::seq`).
+* **`Rail::Endpoint` (Stateful RX/TX Channel):**
+  * **`open(pid)` / `close()` / `isOpen()` / `pid()`**: Subscribes or unsubscribes this endpoint's internal RX queue to incoming frames matching `pid`.
+  * **`notify(...)` / `transmit(...)` / `respond(req_seq, ...)`**: Convenience wrappers bound to this endpoint's `pid`.
+  * **`poll(out, [meta])`**: Non-blocking pop of the oldest queued struct, string, or raw bytes; returns `false` immediately if empty.
+  * **`wait(out, timeout_ms, [meta])`**: Blocks up to `timeout_ms` (default `WAIT_FOREVER`) until a message arrives on this endpoint.
+  * **`clear()`**: Discards all currently queued frames in this endpoint.
+* **RPC Plane (O(1) Vector Table, `fn_id` `0..MAX_RPC_FUNCS-1`):**
+  * **`bind(fn_id, fn, mode)` / `bindRaw(fn_id, handler, ctx, mode)`**: Registers a free function, captureless lambda, or raw byte handler at vtable index `fn_id`.
+  * **`unbind(fn_id)`**: Removes the handler at `fn_id` (subsequent remote calls return `FLAG_ERROR`).
+  * **`dispatch()` / `dispatchAll()`**: Executes one or all queued `DEFERRED` incoming RPC calls on the calling user task and sends their replies.
+  * **`trigger(fn_id, [arg])` / `triggerRaw(...)`**: Fire-and-forget MCU→MPU RPC invocation with no reply wait.
+  * **`call(fn_id, [arg], out_ret, timeout_ms)` / `callVoid(...)` / `callRaw(...)`**: Blocking MCU→MPU RPC returning `true` if the remote call succeeded and populated `out_ret`.
+  * **`callAsync(fn_id, [arg])` / `collect(token, out_ret)` / `cancel(token)`**: Pipelined non-blocking RPC — launch up to 8 concurrent calls, poll for completion with `collect()`, or release a slot with `cancel()`.
+
+### `QNO::Bridge` & `QNO::MsgPack` — [`qno_bridge.hpp`](QNO/Inc/qno_bridge.hpp), [`qno_msgpack.hpp`](QNO/Inc/qno_msgpack.hpp)
+MessagePack-RPC over `LPUART1` compatible with the UNO Q's stock `arduino-router`, plus virtual serial console tunneling.
+
+* **Lifecycle & Virtual Console (`QNO::Bridge`):**
+  * **`init()`**: Starts `LPUART1` DMA/IT reception, launches the `qno_bridge` worker task, and syncs with `arduino-router` (`$/reset`). Called automatically when `QNO_STDIO_BRIDGE_MONITOR = 1`.
+  * **`isReady()`**: Returns `true` once `init()` has synced with `arduino-router`.
+  * **`poll()`**: Processes pending RX frames manually (primarily for host testing).
+  * **`isMonitorConnected()`**: Queries `arduino-router` (`mon/connected`) to check if a client is attached to TCP monitor port `7500`.
+  * **`monitorWrite(data)` / `monitorRead(out_buf)` / `monitorReset()`**: Sends/receives console bytes over `mon/write` & `mon/read` RPCs (used internally by `_write`/`_read` when `QNO_STDIO_BRIDGE_MONITOR = 1`), or resets the virtual monitor stream.
+* **RPC Registration & Invocation (`QNO::Bridge`):**
+  * **`provide(method, fn)` / `provideRaw(method, handler, ctx)`**: Registers a named RPC method with `arduino-router` (`$/register`). Accepts free functions or captureless lambdas with arbitrary primitive/string arguments; `provideRaw` exposes raw `MsgPack::Reader` / `Writer` access.
+  * **`unprovide(method)`**: Unregisters `method` from `arduino-router` (`$/unregister`).
+  * **`call(method, out_result, args...)` / `callWithTimeout(method, timeout_ms, out_result, args...)`**: Blocking typed RPC call into Linux; automatically packs variadic `args...` into a MsgPack array and decodes the response into `out_result`.
+  * **`callVoid(method, args...)` / `callRaw(method, packed_args, reply_buf, reply_len, timeout_ms)`**: Blocking call discarding the return value, or raw MsgPack call for strings/arrays/binary replies.
+  * **`notify(method, args...)` / `notifyRaw(method, packed_args)`**: Fire-and-forget MessagePack-RPC notification (no response expected).
+* **Zero-Allocation Codec (`QNO::MsgPack`):**
+  * **`measureFrame(buf, out_len)`**: Scans a byte stream and returns `FrameStatus::COMPLETE`, `INCOMPLETE`, or `INVALID` along with the exact byte length of the first full MsgPack object.
+  * **`Writer`**: Sequential encoder into a caller-supplied `std::span<uint8_t>` (`writeNil`, `writeBool`, `writeInt`, `writeUint`, `writeFloat`, `writeDouble`, `writeString`, `writeBin`, `writeArrayHeader`, `writeMapHeader`, `writeRaw`, generic `write(v)`, `written()`, `ok()`).
+  * **`Reader`**: Sequential decoder over a `std::span<const uint8_t>` (`peekTag`, `isNil`, `readNil`, `readBool`, `readInt`, `readUint`, `readFloat`, `readDouble`, `readString`, `readBin`, `readArrayHeader`, `readMapHeader`, `skipValue`, `readRawValue`, generic `read(out)`, `remaining()`).
+
+### Linux MPU Rail SDK — [`qno_rail`](Linux/qno-rail/python/qno_rail/client.py) (Python) & [`qno_rail.hpp`](Linux/qno-rail/include/qno_rail.hpp) (C++)
+Connects user-space Linux applications to `qno-raild` over `/run/qno-rail/rail.sock`.
+
+* **Python (`from qno_rail import RailClient`):**
+  * **`RailClient(sock_path)`**: Connects to `qno-raild` (supports `with RailClient() as rail:`).
+  * **`rail.endpoint(pid)`**: Opens a subscribed `Endpoint` context manager with `notify()`, `poll(struct_cls, with_meta)`, `wait(timeout_ms, struct_cls, with_meta)`, `transmit()`, `respond(req_seq, reply)`, and `close()`.
+  * **`rail.notify(pid, data)` / `rail.transmit(pid, req, res_cls, timeout_ms)` / `rail.respond(pid, req_seq, reply)`**: One-shot Data Plane calls accepting `bytes`, `str`, or packed `ctypes.Structure` / `ctypes` scalars.
+  * **`rail.bind(fn_id, fn, arg_cls)` / `rail.unbind(fn_id)`**: Exposes a Python callable on vtable index `fn_id` for the STM32 to invoke.
+  * **`rail.trigger(fn_id, arg)` / `rail.call(fn_id, arg, ret_cls, timeout_ms)`**: Fire-and-forget or blocking MPU→MCU RPC calls.
+  * **`rail.call_async(fn_id, arg)` / `rail.collect(token, ret_cls)` / `rail.cancel(token)`**: Non-blocking pipelined MPU→MCU RPCs returning a `CallToken`.
+* **C++23 (`qno::rail::Client`, link `-lqnorail`):**
+  * Mirrors the MCU/Python API with `connect()`, `disconnect()`, `subscribe(pid)` / `unsubscribe(pid)`, `notify()`, `poll()`, `wait()`, `transmit()`, `bindRaw()` / `unbind()`, `trigger()`, and `call()`.
+
+### `QNO::GPIO` — [`qno_gpio.hpp`](QNO/Inc/qno_gpio.hpp)
+Digital pin control and external interrupts mapped to Arduino UNO Q header pins.
+
+* **Enums & Structs:**
+  * **`QNO::Pins`**: Pin identifiers `D0–D13`, `A0–A5` (aliased as `D14–D19`), `D20–D21` (`SDA`/`SCL`), and onboard active-low RGB channels `LED3_R/G/B`, `LED4_R/G/B` (`LED_BUILTIN = LED3_R`).
+  * **`Pull`** (`NOPULL`, `PULLUP`, `PULLDOWN`), **`Logic`** (`LOW`, `HIGH`), **`Speed`** (`LOW`, `MEDIUM`, `HIGH`, `VERY_HIGH`), **`Edge`** (`RISING`, `FALLING`, `RISING_FALLING`), **`OutputMode`** (`PUSHPULL`, `OPENDRAIN`), and **`RawPin`** (`GPIO_TypeDef* port`, `uint16_t mask`).
+* **Functions:**
+  * **`initIn(pin, pull)`**: Configures `pin` as a digital input with the selected pull resistor.
+  * **`initOut(pin, out, initial, slew)`**: Configures `pin` as push-pull or open-drain output, setting `initial` logic level before enabling the driver to avoid glitches.
+  * **`release(pin)`**: De-initializes `pin` back to its reset state.
+  * **`digitalOut(pin, val)` / `digitalIn(pin)` / `digitalToggle(pin)`**: Writes, reads, or atomically toggles a pin's logic state.
+  * **`getRaw(pin)`**: Resolves a `QNO::Pins` enum to its underlying STM32 `GPIO_TypeDef*` port and pin bitmask.
+  * **`attachInterrupt(pin, isr, edge, arg, pull)` / `detachInterrupt(pin)`**: Configures an EXTI line with a user callback (`void (*)(void*)`) and enables/disables its NVIC IRQ.
+
+### `QNO::Signal` — [`qno_signal.hpp`](QNO/Inc/qno_signal.hpp)
+14-bit ADC input, 12-bit DAC output, DMA waveform synthesis, and multi-timer hardware PWM.
+
+* **Constants & Enums:** `ADC_14_MAX` (`16383`), `ADC_INVALID` (`0xFFFF`), `DAC_12_MAX` (`4095`), `DAC_12_50` (`2047`), `PWM_DUTY_MAX` (`0xFFFFFFFFU`), `PWM_DUTY_50` (`0x7FFFFFFFU`), and `Waveform` (`SINE`, `SQUARE`, `TRIANGLE`, `SAWTOOTH`, `IMPULSE`).
+* **Functions:**
+  * **`initIn(pin)` / `initOut(pin, initial)`**: Configures an analog pin for 14-bit `ADC1` input (`A0–A5`) or 12-bit `DAC1` output (`A0–A1`).
+  * **`analogIn(pin)`**: Performs a mutex-guarded 14-bit `ADC1` conversion (`0..16383`, or `ADC_INVALID` on error).
+  * **`analogOut(pin, value)`**: Directly sets 12-bit `DAC1` output (`0..4095`).
+  * **`analogGenerator(pin, wave, frequency, amplitude, phase, offset)` / `stopAnalogGenerator(pin)`**: Synthesizes a continuous waveform via hardware `CORDIC` + `TIM7` + `GPDMA1` circular DMA into `DAC1` (clamped safely to `[0, VREF]`).
+  * **`PWMGenerator(pin, duty, frequency)` / `stopPWMGenerator(pin)`**: Configures hardware `TIM1`/`TIM3`/`TIM4` PWM with 32-bit duty scaling (`0..UINT32_MAX`) and automatically rescales active sibling channels sharing the same timer when `frequency` changes.
+
+### `QNO::LED` — [`qno_leds.hpp`](QNO/Inc/qno_leds.hpp)
+Onboard RGB LEDs and the 8×13 Charlieplexed LED matrix.
+
+* **Types:** `LEDMatrix` (`std::array<std::array<uint8_t, 13>, 8>`), `RGBLED` (`LED3`, `LED4`), `RGBChannels` (`R`, `G`, `B` in `0..255`).
+* **Functions:**
+  * **`matrixUpdate(mat)`**: Rebuilds the back buffer and atomically swaps it into the `TIM16` 5-bit BAM scanner ISR (~6.7 kHz).
+  * **`setMatrixLED(column, row, pwm)`**: Updates a single pixel (`0..255` brightness) in the 8×13 matrix.
+  * **`clearMatrix()`**: Blanks all 104 matrix LEDs.
+  * **`updateRGBLED(led, channels)`**: Updates `TIM5` (`LED3`) or `TIM8` complementary channels (`LED4`) RGB PWM brightness.
+
+### `QNO::Time` — [`qno_time.hpp`](QNO/Inc/qno_time.hpp)
+Monotonic microsecond timestamps and LSE 32.768 kHz real-time clock.
+
+* **Types:** `DateTime` (`year` `0..99` representing `20XX`, `month` `1..12`, `day` `1..31`, `hour` `0..23`, `minute` `0..59`, `second` `0..59`, `milliseconds` `0..999`, `weekday` `1..7`).
+* **Functions:**
+  * **`micros()` / `millis()`**: Lock-free 64-bit monotonic uptime counters backed by 32-bit hardware `TIM2` + overflow extension.
+  * **`isRTCValid()`**: Checks the dedicated RTC backup sentinel register (`RTC_BKP_DR24`) to determine whether the LSE RTC holds a valid time across resets.
+  * **`setRTC(dt)` / `getRTC()`**: Thread-safe calendar & millisecond sub-second RTC read/write.
+
+### `QNO::Lock` — [`qno_lock.hpp`](QNO/Inc/qno_lock.hpp)
+Statically allocated FreeRTOS synchronization primitives (zero heap usage).
+
+* **Constants:** `NO_WAIT` (`0`) for non-blocking try-locks, `WAIT_FOREVER` (`-1`) for indefinite blocking.
+* **`QNO::Mutex`** (priority-inheritance mutex):
+  * **`init()`**: Creates the static FreeRTOS mutex in place.
+  * **`lock(timeout)` / `unlock()`**: Acquires (with optional ms timeout) or releases the mutex.
+  * **`access(cb, timeout)`**: Acquires the mutex, invokes lambda `cb()`, and releases automatically; returns `false` on timeout.
+* **`QNO::LockGuard`**: Scoped RAII wrapper (`QNO::LockGuard g(mtx, timeout); if (g) { ... }`) that unlocks automatically on scope exit.
+* **`QNO::Semaphore`** (binary or counting):
+  * **`init(max_count, initial_count)`**: Creates a static binary (`max_count == 1`) or counting (`max_count > 1`) semaphore.
+  * **`wait(timeout)` / `post()`**: Task-context take and give.
+  * **`waitFromISR()` / `postFromISR()`**: ISR-safe take and give with automatic deferred context-switch trigger (`portYIELD_FROM_ISR`).
+
+### `QNO::Sys` — [`qno_sys.hpp`](QNO/Inc/qno_sys.hpp)
+Silicon identity, FreeRTOS telemetry, and Cortex-M33 fault configuration.
+
+* **Types:** `ResetReason` (`UNKNOWN`, `POWER_ON`, `PIN`, `SOFTWARE`, `WATCHDOG`, `LOW_POWER`), `HeapStats` (`free_bytes`, `min_ever_free_bytes`).
+* **Functions:**
+  * **`getHeapStats()`**: Returns current and historical minimum free bytes in FreeRTOS `heap_4`.
+  * **`getCurrentTaskStackHighWaterMark()`**: Returns the minimum remaining free stack of the calling task in **bytes**.
+  * **`getResetReason()`**: Returns the hardware reset cause latched from `RCC->CSR` at boot.
+  * **`getUniqueID()`**: Reads the factory-programmed 96-bit STM32U585 silicon UID as `std::array<uint32_t, 3>`.
+  * **`reset()`**: Issues an immediate `NVIC_SystemReset()`.
+
+### `QNO::Logging` & Runtime Guards — [`qno_logging.hpp`](QNO/Inc/qno_logging.hpp)
+* **Log Functions:** `LOG(text)`, `WARN(text)`, `CRITICAL(text)` (ANSI-colored, compiled out when `ENABLE_LOGGING` is undefined), and `[[noreturn]] FATAL(text)` (always active — dumps crash message over raw polled UART and halts).
+* **Runtime Guard Macros** (compiled out when `RUNTIME_CHECKS = 0`):
+  * **`QNO_CHECK_WARN(cond, msg)`**: Logs a warning if `cond` fails and continues execution.
+  * **`QNO_CHECK_CRITICAL(cond, msg, ...)`**: Logs a critical error and immediately executes `return __VA_ARGS__;` if `cond` fails.
+  * **`QNO_CHECK_FATAL(cond, msg)`**: Halts via `Logging::FATAL(msg)` if `cond` fails (e.g., calling blocking mutex APIs from ISR context).
+
+### Configuration Switches (`QNO/Inc/qno_config.hpp`)
+* **`ENABLE_LOGGING`** (`1`): Enable/disable `LOG`/`WARN`/`CRITICAL` output.
+* **`RUNTIME_CHECKS`** (`1`): Enable/disable `QNO_CHECK_*` runtime parameter & ISR guards.
+* **`QNO_STDIO_LPUART1`** (`1`): Route stdio over `LPUART1` (UNO Q Linux bridge) vs `USART1` (`D1/D0` header).
+* **`QNO_STDIO_BRIDGE_MONITOR`** (`1`): Tunnel `printf`/`stdin` through `QNO::Bridge` (`mon/write`, `mon/read`) while `arduino-router` owns `/dev/ttyHS1`.
+* **`QNO_RAIL_SLOT_SIZE`** (`256`): SPI3 DMA frame slot size (power-of-2: `32`, `64`, `128`, `256`, or `512` bytes; must match `Linux/protocol/rail_protocol.hpp`).
+* **`QNO_RAIL_ALLOW_SHARED_CHANNELS`** (`0`): Enforce unique endpoint PIDs (`0`) or allow multi-subscriber fanout (`1`).
+* **`QNO_RAIL_ENDPOINT_QUEUE_DEPTH`** (`8`) / **`QNO_RAIL_MAX_RPC_FUNCS`** (`64`): Per-endpoint RX ring depth and RPC vector-table size.
+* **`MAIN_STACK_DEPTH`** (`8192 B`) / **`TASK_STACK_DEPTH`** (`1024 B`) / **`MAIN_PRIORITY`** / **`TASK_PRIORITY`**: User task stack sizes and FreeRTOS priorities (verified by `static_assert`).
+
+---
+
+## Building, Flashing & Deploying
+
+### Prerequisites
+* **Host (Windows/Linux):** `arm-none-eabi-gcc`/`g++` (GCC 13+ with C++23), `cmake` (>= 3.22), `ninja`, OpenSSH (`ssh`/`scp`), and a host `g++` for unit tests.
+* **UNO Q Linux MPU:** `g++`, `make`, and `python3` installed (`sudo apt update && sudo apt install -y g++ make`), plus your user in the `arduino-router` group for Bridge peer scripts (`sudo usermod -aG arduino-router arduino`).
+* Update `$UNOQ_IP` in [`flash.ps1`](flash.ps1) and [`Linux/deploy.ps1`](Linux/deploy.ps1) to match your board's IP address.
+
+### 1. Deploy the Linux MPU Rail Stack (One-Time / After `Linux/` Edits)
+```powershell
+.\Linux\deploy.ps1
+```
+Uploads `Linux/`, compiles `qno-raild` and `libqnorail.so` natively on `aarch64`, installs the `qno_rail` Python package globally, and enables `qno-raild.service` to start on boot.
+
+Verify the daemon is active:
+```powershell
+ssh arduino@<UNOQ_IP> "systemctl status qno-raild --no-pager"
+```
+
+### 2. Build & Flash MCU Firmware
+```powershell
+# Build and flash Debug firmware via OpenOCD SWD over SSH
+.\flash.ps1 -Build
+
+# Build Release firmware, flash, and attach live console monitor
+.\flash.ps1 -Preset Release -Build -Monitor
+```
+`flash.ps1` automatically detects whether `arduino-router` is running on the MPU and attaches either to Bridge Virtual Monitor (`127.0.0.1:7500`) or directly to raw `/dev/ttyHS1`.
+
+---
+
+## Verification & Benchmarks
+
+QNO-OS uses a two-tier verification workflow driven by [`test.ps1`](test.ps1):
+
+### Tier 1 — Host Unit Tests (`Tests/Unit/`, `doctest`)
+Compiles `QNO/Src/*.cpp` natively on the host against deterministic STM32U5 HAL, FreeRTOS, and SPI3/LPUART1 DMA fakes.
+```powershell
+.\test.ps1                 # Build & run all 9 CTest suites
+.\test.ps1 -Filter rail    # Run a single suite
+.\test.ps1 -Verbose        # Detailed doctest output
+```
+* **Result:** **9/9 suites passed, 3,703 assertions** in **~0.34 s** (`test_lock`, `test_time`, `test_gpio`, `test_signal`, `test_leds`, `test_sys`, `test_msgpack`, `test_bridge`, `test_rail` — including 1,000-frame fuzz, 8-bit sequence wraparound, and CRC fault injection).
+
+### Tier 2 — On-Target Hardware Verification Suite (`Tests/Hardware/`)
+Replaces `Src/` via `-DQNO_HW_TESTS=ON`, builds a full-system **1.61 MB dual-bank firmware image** (`78.4%` Flash spanning Bank 1 & Bank 2, `41.4%` SRAM), flashes the STM32U585, launches live Linux companion peers (`bridge_peer.py` + `rail_peer.py`), and exercises both processors end-to-end:
+```powershell
+.\test.ps1 -Hardware -Monitor
+```
+* **Result:** **1,614 passed, 0 failed** in **8,430 ms** (`0 B` heap leak, `0` SPI3 CRC/length/DMA errors across 595 TX / 312 RX frames).
+
+### Measured Hardware Benchmarks (STM32U585 @ 160 MHz ↔ UNO Q ARM64 Linux)
+
+| Subsystem / Workload | Measured Result |
+| :--- | :--- |
+| **`QNO::Bridge` Sync RPC (`LPUART1`, 115200 baud)** | ~5.56 ms avg RTT (50 calls in 278 ms) |
+| **`QNO::Rail` Sync RPC (`SPI3`, 12 MHz GPDMA1)** | **~1.78 ms avg RTT** (50 calls in 88 ms — **3.1× faster**) |
+| **`QNO::Rail` Bank-2 Flash → Linux SHA-256 Stream** | 64 × 1 KB multi-chunk blobs in 312 ms (~205 KB/s w/ per-KB RPC verify) |
+| **Dual-Bus Concurrent Load (9 active contexts)** | 5 STM32 tasks + `qno_bridge` + `qno_rail` + 6.7 kHz BAM ISR + 3 Linux threads in 278 ms (0 errors, 0 B leak) |
+| **Hardware SHA-256 (`HASH` peripheral, 512 KB Flash)** | **20.3 MB/s** (25.8 ms vs 658 ms SW on 256 KB — **49× speedup**) |
+| **Hardware CRC-32 (`CRC` peripheral, 512 KB Flash)** | 50.7 ms vs 609 ms SW (**12× speedup**) |
+| **Hardware AES-128-CBC (`CRYP`, 128 KB enc+dec)** | ~3.17 MB/s (NIST ECB/CBC/CTR verified) |
+| **Hardware TRNG (`RNG`, 16 KB entropy)** | ~2.95 MB/s, Shannon entropy `7.98 bits/B` |
+| **Hardware CORDIC (96 cos/sin/atan2/hypot/sqrt)** | 296 µs total (~3.1 µs/op) |
+| **Hardware FMAC (48 × 128-sample Q15 FIR/IIR)** | 6,144 samples verified bit-close vs software Q15 MAC |
+| **`QNO::Time::micros()` (`TIM2` 64-bit read)** | ~1.2 µs/call (10,000 monotonic reads in 12.0 ms) |
+| **Dual-Bank Flash XIP Verify (1,280 KB Bank 1 + 2)** | 94.4 ms (~13.8 MB/s) |
+| **128 KB SRAM Arena + 12-Task RTOS Mesh** | 64 KB `memcpy` @ ~25 MB/s; 12 tasks + StreamBuffer + EventGroup + 4,800 recursive locks + timers (min HWM 1,004 B) |
+
+---
+
+## Constraints & Hardware Rules
+
+* **No Exceptions or RTTI:** Firmware builds with `-fno-exceptions -fno-rtti -fno-threadsafe-statics`. All error paths use explicit `bool` returns, `QNO::Logging`, or fault hooks.
+* **Static Allocation for `QNO::Rail::Endpoint`:** With `QNO_RAIL_SLOT_SIZE = 256` and `QNO_RAIL_ENDPOINT_QUEUE_DEPTH = 8`, each `Endpoint` occupies ~2 KB of RAM. Always allocate `Endpoint`s statically or at file scope rather than on small FreeRTOS task stacks.
+* **Bus Ownership on Linux MPU:**
+  * `/dev/ttyHS1` (`LPUART1`) is owned by `arduino-router.service` when `QNO::Bridge` is active.
+  * `/dev/spidev0.0` (`SPI3`) is owned exclusively by `qno-raild.service` — user processes connect via `/run/qno-rail/rail.sock`, never by opening `spidev0.0` directly.
+* **Slot Size Parity:** If you change `QNO_RAIL_SLOT_SIZE` in `QNO/Inc/qno_config.hpp`, update `SLOT_SIZE` in `Linux/protocol/rail_protocol.hpp` to match and re-run `.\Linux\deploy.ps1`.
+* **Interrupt Priority Ceiling:** Any ISR calling FreeRTOS `FromISR` APIs (including `QNO::GPIO` EXTI callbacks, `LPUART1`, `SPI3`, and `GPDMA1` channels) must have an NVIC priority numerically `>= configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY` (`5`).
+* **`GPIOF` Matrix Safety:** The 8×13 Charlieplexed LED matrix shares `GPIOF` (`PF0..PF10`). `QNO::LED` preserves `PF11..PF15` atomically during matrix refreshes — avoid modifying `PF0..PF10` directly while the matrix scanner is running.
+* **STM32CubeMX Regeneration:** All custom boot hooks and IRQ forwarders live inside `/* USER CODE BEGIN */` / `/* USER CODE END */` blocks in `Core/`, so regenerating from `QNO-OS.ioc` preserves QNO-OS integration.
