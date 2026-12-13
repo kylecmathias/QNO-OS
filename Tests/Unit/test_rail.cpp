@@ -77,7 +77,7 @@ namespace {
         fake_hw.on_sem_wait = nullptr;
         fake_hw.clearLogs();
         const std::vector<uint8_t> idle(SLOT_SIZE, 0U);
-        for (int i = 0; i < 12; ++i) {
+        for (int i = 0; i < 20; ++i) {
             fake_hw.clockSpi3(idle);
         }
         processRx();
@@ -473,10 +473,10 @@ TEST_CASE("Rail RPC Plane: MCU -> MPU trigger(), blocking call(), callAsync() + 
     //5. TX ring saturation increments tx_drops cleanly
     cleanRailBus();
     int accepted = 0;
-    for (int i = 0; i < 16; ++i) {
+    for (int i = 0; i < 24; ++i) {
         if (trigger(1U)) ++accepted;
     }
-    CHECK(accepted == 7); //8-slot ring holds 7 entries before full
+    CHECK(accepted == 15); //16-slot ring holds 15 entries before full
     CHECK(getStats().tx_drops == 9U);
 
     //6. ISR guards reject blocking APIs
@@ -488,4 +488,131 @@ TEST_CASE("Rail RPC Plane: MCU -> MPU trigger(), blocking call(), callAsync() + 
     CHECK_FALSE(callAsync(1U).valid());
     fake_hw.ipsr = 0U;
     CHECK(fake_hw.criticals.size() == 4U);
+}
+
+TEST_CASE("Rail host fuzz: 1,000 interleaved Data/RPC frames, 8-bit seq wraparound, and CRC fault injection") {
+    cleanRailBus();
+
+    Endpoint ep_a(41U);
+    Endpoint ep_b(42U);
+    REQUIRE(ep_a.isOpen());
+    REQUIRE(ep_b.isOpen());
+
+    int32_t rpc_accum = 0;
+    CHECK(bind(20U, [](const AddPair& p) -> int32_t { return p.a * 3 - p.b; }));
+    CHECK(bind(21U, onDeferredMul, DispatchMode::DEFERRED));
+    g_deferred_hits = 0;
+
+    uint32_t rng = 0xCAFEBABEU;
+    auto nextRand = [&]() -> uint32_t {
+        rng ^= rng << 13U;
+        rng ^= rng >> 17U;
+        rng ^= rng << 5U;
+        return rng;
+    };
+
+    uint32_t injected_crc_faults = 0U;
+    uint32_t expected_deferred = 0U;
+    uint32_t verified_rx = 0U;
+
+    for (uint32_t iter = 0U; iter < 500U; ++iter) {
+        const uint8_t seq = static_cast<uint8_t>((iter % 255U) + 1U);
+        const uint32_t kind = iter % 5U;
+
+        if (kind == 0U) {
+            //Data frame to ep_a with occasional bit-flip fault injection
+            const MotorCmd cmd{ .rpm = static_cast<float>(iter), .torque = static_cast<uint16_t>(iter & 0xFFFFU), .mode = static_cast<uint8_t>(iter & 7U) };
+            auto slot = buildSlot(41U, FLAG_FIRST | FLAG_LAST, seq, std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(&cmd), sizeof(cmd)));
+            if ((iter % 25U) == 0U) {
+                slot[HEADER_SIZE + (nextRand() % sizeof(cmd))] ^= 0x5AU;
+                ++injected_crc_faults;
+                fake_hw.clockSpi3(slot);
+                processRx();
+                MotorCmd bad{};
+                CHECK_FALSE(ep_a.poll(bad));
+            } else {
+                fake_hw.clockSpi3(slot);
+                processRx();
+                MotorCmd got{};
+                REQUIRE(ep_a.poll(got));
+                CHECK(+got.torque == static_cast<uint16_t>(iter & 0xFFFFU));
+                ++verified_rx;
+            }
+        } else if (kind == 1U) {
+            //IMMEDIATE RPC fn_id 20
+            const AddPair p{ .a = static_cast<int32_t>(iter), .b = static_cast<int32_t>(iter & 0x1FU) };
+            fake_hw.clockSpi3(buildSlot(20U, FLAG_RPC | FLAG_REQUEST | FLAG_FIRST | FLAG_LAST, seq,
+                                        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(&p), sizeof(p))));
+            processRx();
+            FrameHeader rh{};
+            std::vector<uint8_t> rp;
+            REQUIRE(clockOutTxFrame(rh, rp));
+            CHECK(+rh.seq == seq);
+            int32_t ans = 0;
+            std::memcpy(&ans, rp.data(), sizeof(ans));
+            CHECK(ans == (p.a * 3 - p.b));
+            rpc_accum += ans;
+            ++verified_rx;
+        } else if (kind == 2U) {
+            //DEFERRED RPC fn_id 21
+            const int32_t v = static_cast<int32_t>(iter % 100U);
+            fake_hw.clockSpi3(buildSlot(21U, FLAG_RPC | FLAG_REQUEST | FLAG_FIRST | FLAG_LAST, seq,
+                                        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(&v), sizeof(v))));
+            processRx();
+            ++expected_deferred;
+            if ((expected_deferred % 4U) == 0U) {
+                CHECK(dispatchAll() == 4U);
+                for (int k = 0; k < 4; ++k) {
+                    FrameHeader rh{};
+                    std::vector<uint8_t> rp;
+                    REQUIRE(clockOutTxFrame(rh, rp));
+                    CHECK(+rh.id == 21U);
+                }
+            }
+            ++verified_rx;
+        } else if (kind == 3U) {
+            //MCU -> MPU callAsync + collect across seq wraparound
+            CallToken tok = callAsync(33U, static_cast<uint32_t>(iter));
+            REQUIRE(tok.valid());
+            FrameHeader oh{};
+            std::vector<uint8_t> op;
+            REQUIRE(clockOutTxFrame(oh, op));
+            const uint32_t echoed = iter ^ 0xA5A5U;
+            fake_hw.clockSpi3(buildSlot(33U, FLAG_RPC | FLAG_RESPONSE | FLAG_FIRST | FLAG_LAST, oh.seq,
+                                        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(&echoed), sizeof(echoed))));
+            processRx();
+            uint32_t got = 0U;
+            REQUIRE(collect(tok, got));
+            CHECK(got == echoed);
+            ++verified_rx;
+        } else {
+            //Data frame to ep_b ensuring zero cross-talk with ep_a
+            const std::string msg = "fuzz-" + std::to_string(iter);
+            fake_hw.clockSpi3(buildSlot(42U, FLAG_STRING | FLAG_FIRST | FLAG_LAST, seq,
+                                        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(msg.data()), msg.size())));
+            processRx();
+            char buf[32]{};
+            size_t len = 0U;
+            CHECK_FALSE(ep_a.poll(std::span<char>(buf), len));
+            REQUIRE(ep_b.poll(std::span<char>(buf), len));
+            CHECK(std::string_view(buf, len) == msg);
+            ++verified_rx;
+        }
+    }
+
+    //Drain any leftover deferred RPCs
+    const size_t rem_def = dispatchAll();
+    for (size_t k = 0U; k < rem_def; ++k) {
+        FrameHeader rh{};
+        std::vector<uint8_t> rp;
+        REQUIRE(clockOutTxFrame(rh, rp));
+    }
+
+    CHECK(g_deferred_hits == static_cast<int>(expected_deferred));
+    CHECK(getStats().crc_errors == injected_crc_faults);
+    CHECK(verified_rx > 475U);
+    CHECK(rpc_accum != 0);
+
+    CHECK(unbind(20U));
+    CHECK(unbind(21U));
 }

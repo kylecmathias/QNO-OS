@@ -323,6 +323,6 @@ namespace HwTest {
                     static_cast<unsigned long>(st.length_errors), static_cast<unsigned long>(st.spi_errors),
                     static_cast<unsigned long>(st.tx_drops), static_cast<unsigned long>(st.rx_drops));
         check(st.crc_errors == 0U && st.length_errors == 0U && st.spi_errors == 0U,
-              "Zero CRC, length, or SPI3 DMA hardware errors across entire Rail torture suite");
+              "Zero CRC, length, or SPI3 DMA hardware errors across Rail test suite");
     }
 }

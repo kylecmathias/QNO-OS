@@ -139,7 +139,7 @@ namespace HwTest {
         }
 
         if (!peer_online) {
-            std::printf("  [INFO] Linux bridge_peer.py not attached; skipping Phase B peer RPC torture\r\n");
+            std::printf("  [INFO] Linux bridge_peer.py not attached; skipping Phase B peer RPC tests\r\n");
             return;
         }
 

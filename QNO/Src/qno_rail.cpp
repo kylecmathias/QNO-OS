@@ -15,13 +15,13 @@
 #include "stm32u5xx_hal.h"
 
 namespace {
-    inline constexpr size_t TX_RING_SLOTS = 8U;
+    inline constexpr size_t TX_RING_SLOTS = 16U;
     inline constexpr size_t TX_RING_MASK = TX_RING_SLOTS - 1U;
-    inline constexpr size_t RX_RING_SLOTS = 8U;
+    inline constexpr size_t RX_RING_SLOTS = 16U;
     inline constexpr size_t RX_RING_MASK = RX_RING_SLOTS - 1U;
     inline constexpr size_t MAX_ENDPOINTS = 16U;
     inline constexpr size_t MAX_PENDING_CALLS = 8U;
-    inline constexpr size_t DEFERRED_RPC_QUEUE_DEPTH = 8U;
+    inline constexpr size_t DEFERRED_RPC_QUEUE_DEPTH = 16U;
     inline constexpr size_t RAIL_TASK_STACK_DEPTH = 3072U / sizeof(StackType_t);
     inline constexpr UBaseType_t RAIL_TASK_PRIORITY = MAIN_PRIORITY + 1U;
 

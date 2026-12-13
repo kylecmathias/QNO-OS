@@ -14,7 +14,7 @@
 
 #define QNO_RAIL_ALLOW_SHARED_CHANNELS 0 //0 = unique ids only, 1 = duplicate ids allowed
 inline constexpr uint32_t QNO_RAIL_SLOT_SIZE = 256; //power of 2: 32, 64, 128, 256, 512 bytes
-inline constexpr size_t QNO_RAIL_ENDPOINT_QUEUE_DEPTH = 4U; //buffered RX frames per Rail::Endpoint
+inline constexpr size_t QNO_RAIL_ENDPOINT_QUEUE_DEPTH = 8U; //buffered RX frames per Rail::Endpoint
 inline constexpr size_t QNO_RAIL_MAX_RPC_FUNCS = 64U; //vtable slots for Rail RPC function indices (0..N-1)
 
 inline constexpr size_t MAIN_STACK_DEPTH = 8192 / sizeof(StackType_t); //2k * 4 = 8kb

@@ -6,12 +6,19 @@ peer/* RPC methods for the STM32 to call, and drives full-duplex MPU -> MCU
 calls back into the STM32's mcu/* methods.
 """
 
+import ctypes
+import hashlib
 import math
 import socket
 import struct
 import sys
 import threading
 import time
+
+try:
+    from qno_rail import RailClient
+except Exception:
+    RailClient = None
 
 SOCK_PATH = "/var/run/arduino-router.sock"
 
@@ -461,6 +468,35 @@ def main():
         peer_log(f"== MPU -> MCU checks done, returning bitmask 0x{mask:03X} ==")
         return mask
 
+    # Figure-8 cross-bus relay: STM32 -> LPUART1 Bridge -> bridge_peer.py -> 12 MHz SPI3 Rail -> STM32!
+    rail_client_holder = [None]
+    rail_lock = threading.Lock()
+
+    class Fig8Packet(ctypes.Structure):
+        _pack_ = 1
+        _fields_ = [("seed", ctypes.c_uint32), ("value", ctypes.c_uint32)]
+
+    def on_fig8_to_rail(seed, value):
+        if RailClient is None:
+            raise RuntimeError("qno_rail not installed")
+        with rail_lock:
+            if rail_client_holder[0] is None:
+                rail_client_holder[0] = RailClient()
+            rc = rail_client_holder[0]
+        xformed = ((int(value) ^ 0xA5A55A5A) + int(seed) * 37) & 0xFFFFFFFF
+        pkt = Fig8Packet(seed=int(seed) & 0xFFFFFFFF, value=xformed)
+        reply = rc.call(30, pkt, ret_cls=ctypes.c_uint32, timeout_ms=1000)
+        if reply is None:
+            raise RuntimeError("SPI3 Rail MCU_FN_FIG8_RAIL failed")
+        return int(reply.value)
+
+    def on_poly_eval(x, a, b, c):
+        return (int(a) * int(x) * int(x) + int(b) * int(x) + int(c)) & 0xFFFFFFFF
+
+    def on_sha256_tag(text):
+        dig = hashlib.sha256(str(text).encode("utf-8")).digest()
+        return struct.unpack_from(">I", dig, 0)[0]
+
     peer.provide("peer/ping", on_ping)
     peer.provide("peer/math", on_math)
     peer.provide("peer/reverse", on_reverse)
@@ -470,7 +506,10 @@ def main():
     peer.provide("peer/notify_sink", on_notify_sink)
     peer.provide("peer/get_notify_stats", on_get_notify_stats)
     peer.provide("peer/drive_mcu_tests", on_drive_mcu_tests)
-    peer_log("Connected to /var/run/arduino-router.sock & registered 9 peer/* RPC methods")
+    peer.provide("peer/fig8_to_rail", on_fig8_to_rail)
+    peer.provide("peer/poly_eval", on_poly_eval)
+    peer.provide("peer/sha256_tag", on_sha256_tag)
+    peer_log("Connected to /var/run/arduino-router.sock & registered 12 peer/* RPC methods")
 
     try:
         while True:
