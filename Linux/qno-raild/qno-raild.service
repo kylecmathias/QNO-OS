@@ -1,0 +1,15 @@
+[Unit]
+Description=QNO-OS High-Speed Rail SPI3 Daemon
+After=local-fs.target
+
+[Service]
+Type=simple
+RuntimeDirectory=qno-rail
+RuntimeDirectoryMode=0775
+Group=arduino
+ExecStart=/usr/local/bin/qno-raild --dev /dev/spidev0.0 --speed 12000000 --sock /run/qno-rail/rail.sock --slot-size 256
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

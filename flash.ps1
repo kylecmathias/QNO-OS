@@ -85,6 +85,17 @@ if ($Monitor) {
         }
     }
 
+    $railPeerLocal = Join-Path $PSScriptRoot "Tests\Hardware\rail_peer.py"
+    $railPeerRemote = "$REMOTE_DIR/qno_rail_peer.py"
+    $useRailPeer = ($Preset -eq "HwTests") -and (Test-Path $railPeerLocal)
+    if ($useRailPeer) {
+        Write-Host "Uploading Linux Rail SPI3 test peer to ${sshTarget}:${railPeerRemote}..." -ForegroundColor Cyan
+        scp -P $UNOQ_PORT $railPeerLocal "${sshTarget}:${railPeerRemote}"
+        if ($LASTEXITCODE -ne 0) {
+            throw "SCP upload of rail_peer.py failed with exit code $LASTEXITCODE."
+        }
+    }
+
     Write-Host "Flashing STM32U585 via OpenOCD (holding reset until serial monitor attaches)..." -ForegroundColor Cyan
     $flashCmd = "$OPENOCD_DIR/bin/openocd -s $OPENOCD_DIR -f $OPENOCD_CFG -c 'reset_config srst_only srst_push_pull; program $remotePath$addrArg verify exit' && rm -f $remotePath"
     ssh -p $UNOQ_PORT $sshTarget $flashCmd
@@ -94,12 +105,15 @@ if ($Monitor) {
 
     Write-Host "Attaching to UNO Q console (auto-detecting arduino-router port $ROUTER_MON_PORT vs raw $SERIAL_DEV) and resetting STM32... (Ctrl+C to exit)" -ForegroundColor Green
     $resetBg = "(sleep 0.3; $OPENOCD_DIR/bin/openocd -s $OPENOCD_DIR -f $OPENOCD_CFG -c 'reset_config srst_only srst_push_pull; init; reset run; shutdown' >/dev/null 2>&1) &"
-    $peerSetup = if ($useBridgePeer) {
-        "python3 -u $peerRemote & PEER_PID=`$!; " +
-        "trap 'kill `$PEER_PID 2>/dev/null; rm -f $peerRemote' EXIT INT TERM; " +
-        "sleep 0.25; "
-    } else {
-        ""
+    $peerSetup = ""
+    if ($useBridgePeer) {
+        $peerSetup += "python3 -u $peerRemote & BRIDGE_PID=`$!; "
+    }
+    if ($useRailPeer) {
+        $peerSetup += "if systemctl is-active --quiet qno-raild 2>/dev/null; then python3 -u $railPeerRemote & RAIL_PID=`$!; fi; "
+    }
+    if ($useBridgePeer -or $useRailPeer) {
+        $peerSetup += "trap 'kill `$BRIDGE_PID `$RAIL_PID 2>/dev/null; rm -f $peerRemote $railPeerRemote' EXIT INT TERM; sleep 0.3; "
     }
     $pyClient = 'import os,select,socket,sys,time; h=sys.argv[1]; p=int(sys.argv[2]); fi=sys.stdin.fileno(); fo=sys.stdout.fileno(); exec("while True:\n try:\n  s=socket.create_connection((h,p),timeout=2)\n  while True:\n   r,_,_=select.select([s,fi],[],[])\n   if s in r:\n    d=s.recv(4096)\n    if not d: break\n    os.write(fo,d)\n   if fi in r:\n    d=os.read(fi,1024)\n    if not d: sys.exit(0)\n    s.sendall(d)\n  s.close()\n except OSError:\n  time.sleep(0.1)\n")'
     $pyB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($pyClient))

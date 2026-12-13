@@ -37,6 +37,7 @@ struct FakeHW {
     TIM_TypeDef tim1{}, tim2{}, tim3{}, tim4{}, tim5{}, tim7{}, tim8{}, tim16{};
     DAC_TypeDef dac1{};
     USART_TypeDef lpuart1{}, usart1{};
+    SPI_TypeDef spi3{};
 
     // CPU & FreeRTOS fake state
     uint32_t ipsr = 0U;
@@ -101,6 +102,14 @@ struct FakeHW {
     uint8_t* lpuart_rx_dst = nullptr;
     bool lpuart_rx_armed = false;
 
+    // SPI3 / Rail fake state
+    const uint8_t* spi3_tx_src = nullptr;
+    uint8_t* spi3_rx_dst = nullptr;
+    uint16_t spi3_dma_size = 0U;
+    bool spi3_dma_armed = false;
+    int spi3_dma_arm_calls = 0;
+    std::function<void()> on_sem_wait;
+
     // Logging / Panic capture
     std::vector<std::string> logs;
     std::vector<std::string> warnings;
@@ -110,6 +119,7 @@ struct FakeHW {
 
     void reset();
     void feedLpuartRx(std::span<const uint8_t> bytes);
+    std::vector<uint8_t> clockSpi3(std::span<const uint8_t> mosi_slot);
     void clearLogs() {
         logs.clear();
         warnings.clear();

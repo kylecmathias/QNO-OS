@@ -280,6 +280,16 @@ struct UART_HandleTypeDef {
     USART_TypeDef* Instance = nullptr;
 };
 
+// ---- SPI ----
+struct SPI_TypeDef {
+    uint32_t CR1 = 0;
+    uint32_t SR = 0;
+};
+
+struct SPI_HandleTypeDef {
+    SPI_TypeDef* Instance = nullptr;
+};
+
 // ---- DAC ----
 struct DAC_TypeDef {
     uint32_t DHR12R1 = 0;
@@ -433,6 +443,7 @@ extern TIM_TypeDef* TIM16;
 extern DAC_TypeDef* DAC1;
 extern USART_TypeDef* LPUART1;
 extern USART_TypeDef* USART1;
+extern SPI_TypeDef* SPI3;
 
 // ---- TIM macros ----
 #define __HAL_TIM_GET_COUNTER(htim) ((htim)->Instance->CNT)
@@ -519,6 +530,10 @@ extern "C" {
     HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef* huart, uint8_t* pData, uint16_t Size);
     void HAL_UART_RxCpltCallback(UART_HandleTypeDef* huart);
     void HAL_UART_ErrorCallback(UART_HandleTypeDef* huart);
+
+    HAL_StatusTypeDef HAL_SPI_TransmitReceive_DMA(SPI_HandleTypeDef* hspi, const uint8_t* pTxData, uint8_t* pRxData, uint16_t Size);
+    void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef* hspi);
+    void HAL_SPI_ErrorCallback(SPI_HandleTypeDef* hspi);
 
     void fake_tim_set_compare(TIM_HandleTypeDef* htim, uint32_t ch, uint32_t val);
     void fake_rcc_tim_clk_enable(uint32_t tim_num);

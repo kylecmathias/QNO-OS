@@ -7,6 +7,7 @@
 #include "dac.h"
 #include "gpdma.h"
 #include "rtc.h"
+#include "spi.h"
 #include "tim.h"
 #include "usart.h"
 
@@ -36,6 +37,7 @@ TIM_TypeDef* TIM16 = &fake_hw.tim16;
 DAC_TypeDef* DAC1 = &fake_hw.dac1;
 USART_TypeDef* LPUART1 = &fake_hw.lpuart1;
 USART_TypeDef* USART1 = &fake_hw.usart1;
+SPI_TypeDef* SPI3 = &fake_hw.spi3;
 
 TIM_HandleTypeDef htim2{ TIM2, {} };
 TIM_HandleTypeDef htim5{ TIM5, {} };
@@ -50,6 +52,7 @@ DMA_HandleTypeDef handle_GPDMA1_Channel4{};
 DMA_HandleTypeDef handle_GPDMA1_Channel5{};
 UART_HandleTypeDef hlpuart1{ LPUART1 };
 UART_HandleTypeDef huart1{ USART1 };
+SPI_HandleTypeDef hspi3{ SPI3 };
 
 void FakeHW::reset() {
     *this = FakeHW{};
@@ -63,6 +66,7 @@ void FakeHW::reset() {
     handle_GPDMA1_Channel5 = {};
     hlpuart1 = { LPUART1 };
     huart1 = { USART1 };
+    hspi3 = { SPI3 };
 }
 
 void FakeHW::feedLpuartRx(std::span<const uint8_t> bytes) {
@@ -77,6 +81,27 @@ void FakeHW::feedLpuartRx(std::span<const uint8_t> bytes) {
         HAL_UART_RxCpltCallback(&hlpuart1);
     }
     ipsr = saved_ipsr;
+}
+
+std::vector<uint8_t> FakeHW::clockSpi3(std::span<const uint8_t> mosi_slot) {
+    std::vector<uint8_t> miso;
+    if (!spi3_dma_armed || spi3_tx_src == nullptr || spi3_rx_dst == nullptr || spi3_dma_size == 0U) {
+        return miso;
+    }
+    const size_t n = spi3_dma_size;
+    miso.assign(spi3_tx_src, spi3_tx_src + n);
+    std::fill(spi3_rx_dst, spi3_rx_dst + n, 0U);
+    const size_t copy_len = (mosi_slot.size() < n) ? mosi_slot.size() : n;
+    for (size_t i = 0U; i < copy_len; ++i) {
+        spi3_rx_dst[i] = mosi_slot[i];
+    }
+    spi3_dma_armed = false;
+
+    const uint32_t saved_ipsr = ipsr;
+    ipsr = 35U; // Simulate SPI3_IRQn active in ISR context
+    HAL_SPI_TxRxCpltCallback(&hspi3);
+    ipsr = saved_ipsr;
+    return miso;
 }
 
 // ---- Fake Logging & Panic ----
@@ -165,8 +190,13 @@ extern "C" {
         return pxSemaphoreBuffer;
     }
 
-    BaseType_t xSemaphoreTake(SemaphoreHandle_t xSemaphore, TickType_t) {
-        if (xSemaphore == nullptr || !xSemaphore->active || xSemaphore->count == 0U) return pdFALSE;
+    BaseType_t xSemaphoreTake(SemaphoreHandle_t xSemaphore, TickType_t xTicksToWait) {
+        if (xSemaphore == nullptr || !xSemaphore->active) return pdFALSE;
+        if (xSemaphore->count == 0U && xTicksToWait > 0U && fake_hw.on_sem_wait) {
+            auto hook = fake_hw.on_sem_wait;
+            hook();
+        }
+        if (xSemaphore->count == 0U) return pdFALSE;
         --xSemaphore->count;
         return pdTRUE;
     }
@@ -501,4 +531,20 @@ extern "C" {
 
     __attribute__((weak)) void HAL_UART_RxCpltCallback(UART_HandleTypeDef*) {}
     __attribute__((weak)) void HAL_UART_ErrorCallback(UART_HandleTypeDef*) {}
+
+    // ---- Fake SPI3 DMA ----
+    HAL_StatusTypeDef HAL_SPI_TransmitReceive_DMA(SPI_HandleTypeDef* hspi, const uint8_t* pTxData, uint8_t* pRxData, uint16_t Size) {
+        if (!hspi || !pTxData || !pRxData || Size == 0U) return HAL_ERROR;
+        if (hspi->Instance == SPI3) {
+            fake_hw.spi3_tx_src = pTxData;
+            fake_hw.spi3_rx_dst = pRxData;
+            fake_hw.spi3_dma_size = Size;
+            fake_hw.spi3_dma_armed = true;
+            ++fake_hw.spi3_dma_arm_calls;
+        }
+        return HAL_OK;
+    }
+
+    __attribute__((weak)) void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_SPI_ErrorCallback(SPI_HandleTypeDef*) {}
 }

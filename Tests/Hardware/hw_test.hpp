@@ -13,4 +13,5 @@ namespace HwTest {
     void runSignalTests();
     void runLedIntegrityTests();
     void runBridgeTests();
+    void runRailTests();
 }
