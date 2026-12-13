@@ -4,6 +4,7 @@
 #include "task.h"
 
 #include "qno_config.hpp"
+#include "qno_bridge.hpp"
 #include "qno_gpio.hpp"
 #include "qno_logging.hpp"
 #include "qno_main.hpp"
@@ -19,6 +20,9 @@ static StaticTask_t main_tcb;
 static StackType_t main_stack[MAIN_STACK_DEPTH];
 
 void qno_task(void*) {
+#if defined(QNO_STDIO_BRIDGE_MONITOR) && QNO_STDIO_BRIDGE_MONITOR
+    QNO::Bridge::init();
+#endif
     app_setup();
 
     while (1) {
