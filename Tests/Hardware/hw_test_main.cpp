@@ -107,6 +107,7 @@ void app_setup() {
     HwTest::runRtosAndGpioTests();
     HwTest::runSignalTests();
     HwTest::runLedIntegrityTests();
+    HwTest::runBridgeTests();
 
     const uint64_t suite_elapsed_ms = QNO::Time::millis() - suite_start_ms;
     g_all_passed = (HwTest::failedCount() == 0U);

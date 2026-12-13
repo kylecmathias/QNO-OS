@@ -269,6 +269,17 @@ inline constexpr uint32_t ADC_SINGLE_ENDED = 0U;
 inline constexpr uint32_t ADC_OFFSET_NONE = 0U;
 inline constexpr uint32_t ADC_CALIB_OFFSET_LINEARITY = 1U;
 
+// ---- UART / LPUART ----
+struct USART_TypeDef {
+    uint32_t CR1 = 0;
+    uint32_t ISR = 0;
+    uint32_t TDR = 0;
+};
+
+struct UART_HandleTypeDef {
+    USART_TypeDef* Instance = nullptr;
+};
+
 // ---- DAC ----
 struct DAC_TypeDef {
     uint32_t DHR12R1 = 0;
@@ -420,6 +431,8 @@ extern TIM_TypeDef* TIM7;
 extern TIM_TypeDef* TIM8;
 extern TIM_TypeDef* TIM16;
 extern DAC_TypeDef* DAC1;
+extern USART_TypeDef* LPUART1;
+extern USART_TypeDef* USART1;
 
 // ---- TIM macros ----
 #define __HAL_TIM_GET_COUNTER(htim) ((htim)->Instance->CNT)
@@ -501,6 +514,11 @@ extern "C" {
     HAL_StatusTypeDef HAL_DMAEx_List_InsertNode_Tail(DMA_QListTypeDef* pQList, DMA_NodeTypeDef* pNewNode);
     HAL_StatusTypeDef HAL_DMAEx_List_SetCircularMode(DMA_QListTypeDef* pQList);
     HAL_StatusTypeDef HAL_DMAEx_List_LinkQ(DMA_HandleTypeDef* hdma, DMA_QListTypeDef* pQList);
+
+    HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef* huart, const uint8_t* pData, uint16_t Size, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef* huart, uint8_t* pData, uint16_t Size);
+    void HAL_UART_RxCpltCallback(UART_HandleTypeDef* huart);
+    void HAL_UART_ErrorCallback(UART_HandleTypeDef* huart);
 
     void fake_tim_set_compare(TIM_HandleTypeDef* htim, uint32_t ch, uint32_t val);
     void fake_rcc_tim_clk_enable(uint32_t tim_num);

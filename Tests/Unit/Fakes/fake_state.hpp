@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -34,6 +36,7 @@ struct FakeHW {
     GPIO_TypeDef gpioa{}, gpiob{}, gpioc{}, gpiod{}, gpioe{}, gpiof{}, gpiog{}, gpioh{};
     TIM_TypeDef tim1{}, tim2{}, tim3{}, tim4{}, tim5{}, tim7{}, tim8{}, tim16{};
     DAC_TypeDef dac1{};
+    USART_TypeDef lpuart1{}, usart1{};
 
     // CPU & FreeRTOS fake state
     uint32_t ipsr = 0U;
@@ -41,6 +44,7 @@ struct FakeHW {
     bool reset_called = false;
     bool throw_on_reset = true;
     BaseType_t scheduler_state = taskSCHEDULER_RUNNING;
+    int tasks_created = 0;
     std::string current_task_name = "test_task";
     size_t free_heap_bytes = 65536U;
     size_t min_ever_heap_bytes = 32768U;
@@ -90,6 +94,13 @@ struct FakeHW {
     std::array<bool, 4> tim3_pwm_running{};
     std::array<bool, 4> tim4_pwm_running{};
 
+    // LPUART1 / Bridge fake state
+    std::vector<std::vector<uint8_t>> lpuart_tx_frames;
+    std::function<void(std::span<const uint8_t>)> on_lpuart_tx;
+    HAL_StatusTypeDef lpuart_tx_status = HAL_OK;
+    uint8_t* lpuart_rx_dst = nullptr;
+    bool lpuart_rx_armed = false;
+
     // Logging / Panic capture
     std::vector<std::string> logs;
     std::vector<std::string> warnings;
@@ -98,6 +109,7 @@ struct FakeHW {
     std::string panic_output;
 
     void reset();
+    void feedLpuartRx(std::span<const uint8_t> bytes);
     void clearLogs() {
         logs.clear();
         warnings.clear();

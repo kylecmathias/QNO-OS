@@ -69,3 +69,15 @@ qno_add_test(test_sys
     "${CMAKE_CURRENT_SOURCE_DIR}/test_sys.cpp"
     "${QNO_ROOT}/QNO/Src/qno_sys.cpp"
 )
+
+qno_add_test(test_msgpack
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_msgpack.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_msgpack.cpp"
+)
+
+qno_add_test(test_bridge
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_bridge.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_bridge.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_msgpack.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_lock.cpp"
+)

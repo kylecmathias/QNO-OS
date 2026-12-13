@@ -20,6 +20,7 @@ $UNOQ_PORT       = 22
 $REMOTE_DIR      = "/tmp"
 $SERIAL_DEV      = "/dev/ttyHS1"
 $SERIAL_BAUD     = 115200
+$ROUTER_MON_PORT = 7500
 
 $OPENOCD_DIR     = "/opt/openocd"
 $OPENOCD_CFG     = "openocd_gpiod.cfg"
@@ -73,6 +74,17 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 if ($Monitor) {
+    $peerLocal = Join-Path $PSScriptRoot "Tests\Hardware\bridge_peer.py"
+    $peerRemote = "$REMOTE_DIR/qno_bridge_peer.py"
+    $useBridgePeer = ($Preset -eq "HwTests") -and (Test-Path $peerLocal)
+    if ($useBridgePeer) {
+        Write-Host "Uploading Linux Bridge test peer to ${sshTarget}:${peerRemote}..." -ForegroundColor Cyan
+        scp -P $UNOQ_PORT $peerLocal "${sshTarget}:${peerRemote}"
+        if ($LASTEXITCODE -ne 0) {
+            throw "SCP upload of bridge_peer.py failed with exit code $LASTEXITCODE."
+        }
+    }
+
     Write-Host "Flashing STM32U585 via OpenOCD (holding reset until serial monitor attaches)..." -ForegroundColor Cyan
     $flashCmd = "$OPENOCD_DIR/bin/openocd -s $OPENOCD_DIR -f $OPENOCD_CFG -c 'reset_config srst_only srst_push_pull; program $remotePath$addrArg verify exit' && rm -f $remotePath"
     ssh -p $UNOQ_PORT $sshTarget $flashCmd
@@ -80,13 +92,30 @@ if ($Monitor) {
         throw "OpenOCD flash failed with exit code $LASTEXITCODE."
     }
 
-    Write-Host "Attaching to $SERIAL_DEV ($SERIAL_BAUD baud, RTS/CTS) and resetting STM32... (Ctrl+C to exit)" -ForegroundColor Green
-    $monitorCmd = "if [ ! -e $SERIAL_DEV ]; then echo 'ERROR: $SERIAL_DEV not found on UNO Q'; exit 1; fi; " +
-                  "if command -v fuser >/dev/null 2>&1 && fuser $SERIAL_DEV >/dev/null 2>&1; then " +
-                  "echo 'WARNING: another process (likely arduino-router) is holding $SERIAL_DEV - stop it with: sudo systemctl stop arduino-router'; fi; " +
+    Write-Host "Attaching to UNO Q console (auto-detecting arduino-router port $ROUTER_MON_PORT vs raw $SERIAL_DEV) and resetting STM32... (Ctrl+C to exit)" -ForegroundColor Green
+    $resetBg = "(sleep 0.3; $OPENOCD_DIR/bin/openocd -s $OPENOCD_DIR -f $OPENOCD_CFG -c 'reset_config srst_only srst_push_pull; init; reset run; shutdown' >/dev/null 2>&1) &"
+    $peerSetup = if ($useBridgePeer) {
+        "python3 -u $peerRemote & PEER_PID=`$!; " +
+        "trap 'kill `$PEER_PID 2>/dev/null; rm -f $peerRemote' EXIT INT TERM; " +
+        "sleep 0.25; "
+    } else {
+        ""
+    }
+    $pyClient = 'import os,select,socket,sys,time; h=sys.argv[1]; p=int(sys.argv[2]); fi=sys.stdin.fileno(); fo=sys.stdout.fileno(); exec("while True:\n try:\n  s=socket.create_connection((h,p),timeout=2)\n  while True:\n   r,_,_=select.select([s,fi],[],[])\n   if s in r:\n    d=s.recv(4096)\n    if not d: break\n    os.write(fo,d)\n   if fi in r:\n    d=os.read(fi,1024)\n    if not d: sys.exit(0)\n    s.sendall(d)\n  s.close()\n except OSError:\n  time.sleep(0.1)\n")'
+    $pyB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($pyClient))
+    $monitorCmd = "if systemctl is-active --quiet arduino-router 2>/dev/null; then " +
+                  "echo '[QNO Monitor] arduino-router is active -> attaching to Bridge Monitor TCP 127.0.0.1:$ROUTER_MON_PORT'; " +
+                  $peerSetup +
+                  "$resetBg " +
+                  "python3 -u -c 'import base64,sys; exec(base64.b64decode(sys.argv[3]).decode())' 127.0.0.1 $ROUTER_MON_PORT $pyB64; " +
+                  "else " +
+                  "rm -f $peerRemote 2>/dev/null; " +
+                  "echo '[QNO Monitor] arduino-router stopped -> attaching to raw UART $SERIAL_DEV ($SERIAL_BAUD baud, RTS/CTS)'; " +
+                  "if [ ! -e $SERIAL_DEV ]; then echo 'ERROR: $SERIAL_DEV not found on UNO Q'; exit 1; fi; " +
                   "stty -F $SERIAL_DEV $SERIAL_BAUD cs8 -cstopb -parenb crtscts raw -echo; " +
-                  "(sleep 0.3; $OPENOCD_DIR/bin/openocd -s $OPENOCD_DIR -f $OPENOCD_CFG -c 'reset_config srst_only srst_push_pull; init; reset run; shutdown' >/dev/null 2>&1) & " +
-                  "exec cat $SERIAL_DEV"
+                  "$resetBg " +
+                  "cat $SERIAL_DEV; " +
+                  "fi"
     ssh -t -p $UNOQ_PORT $sshTarget $monitorCmd
 } else {
     Write-Host "Flashing STM32U585 via OpenOCD..." -ForegroundColor Cyan

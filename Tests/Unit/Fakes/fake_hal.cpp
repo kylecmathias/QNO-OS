@@ -8,6 +8,7 @@
 #include "gpdma.h"
 #include "rtc.h"
 #include "tim.h"
+#include "usart.h"
 
 #include <cmath>
 #include <cstdio>
@@ -33,6 +34,8 @@ TIM_TypeDef* TIM7 = &fake_hw.tim7;
 TIM_TypeDef* TIM8 = &fake_hw.tim8;
 TIM_TypeDef* TIM16 = &fake_hw.tim16;
 DAC_TypeDef* DAC1 = &fake_hw.dac1;
+USART_TypeDef* LPUART1 = &fake_hw.lpuart1;
+USART_TypeDef* USART1 = &fake_hw.usart1;
 
 TIM_HandleTypeDef htim2{ TIM2, {} };
 TIM_HandleTypeDef htim5{ TIM5, {} };
@@ -45,6 +48,8 @@ DAC_HandleTypeDef hdac1{ DAC1, nullptr, nullptr };
 CORDIC_HandleTypeDef hcordic{ nullptr };
 DMA_HandleTypeDef handle_GPDMA1_Channel4{};
 DMA_HandleTypeDef handle_GPDMA1_Channel5{};
+UART_HandleTypeDef hlpuart1{ LPUART1 };
+UART_HandleTypeDef huart1{ USART1 };
 
 void FakeHW::reset() {
     *this = FakeHW{};
@@ -56,6 +61,22 @@ void FakeHW::reset() {
     hdac1 = { DAC1, nullptr, nullptr };
     handle_GPDMA1_Channel4 = {};
     handle_GPDMA1_Channel5 = {};
+    hlpuart1 = { LPUART1 };
+    huart1 = { USART1 };
+}
+
+void FakeHW::feedLpuartRx(std::span<const uint8_t> bytes) {
+    const uint32_t saved_ipsr = ipsr;
+    ipsr = 30U; // Simulate LPUART1_IRQn active in ISR context
+    for (uint8_t b : bytes) {
+        if (!lpuart_rx_armed || lpuart_rx_dst == nullptr) {
+            break;
+        }
+        *lpuart_rx_dst = b;
+        lpuart_rx_armed = false;
+        HAL_UART_RxCpltCallback(&hlpuart1);
+    }
+    ipsr = saved_ipsr;
 }
 
 // ---- Fake Logging & Panic ----
@@ -110,6 +131,12 @@ extern "C" {
     BaseType_t xTaskGetSchedulerState(void) { return fake_hw.scheduler_state; }
     char* pcTaskGetName(TaskHandle_t) { return fake_hw.current_task_name.data(); }
     UBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t) { return fake_hw.stack_high_water_words; }
+
+    TaskHandle_t xTaskCreateStatic(TaskFunction_t, const char*, uint32_t,
+                                   void*, UBaseType_t, StackType_t*, StaticTask_t* pxTaskBuffer) {
+        ++fake_hw.tasks_created;
+        return pxTaskBuffer;
+    }
 
     SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t* pxMutexBuffer) {
         if (pxMutexBuffer == nullptr) return nullptr;
@@ -449,4 +476,29 @@ extern "C" {
         hdma->linked_queue = pQList;
         return HAL_OK;
     }
+
+    // ---- Fake UART / LPUART ----
+    HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef* huart, const uint8_t* pData, uint16_t Size, uint32_t) {
+        if (!huart || !pData) return HAL_ERROR;
+        if (huart->Instance == LPUART1) {
+            if (fake_hw.lpuart_tx_status != HAL_OK) return fake_hw.lpuart_tx_status;
+            fake_hw.lpuart_tx_frames.emplace_back(pData, pData + Size);
+            if (fake_hw.on_lpuart_tx) {
+                fake_hw.on_lpuart_tx(std::span<const uint8_t>(pData, Size));
+            }
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef* huart, uint8_t* pData, uint16_t Size) {
+        if (!huart || !pData || Size == 0U) return HAL_ERROR;
+        if (huart->Instance == LPUART1) {
+            fake_hw.lpuart_rx_dst = pData;
+            fake_hw.lpuart_rx_armed = true;
+        }
+        return HAL_OK;
+    }
+
+    __attribute__((weak)) void HAL_UART_RxCpltCallback(UART_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_UART_ErrorCallback(UART_HandleTypeDef*) {}
 }

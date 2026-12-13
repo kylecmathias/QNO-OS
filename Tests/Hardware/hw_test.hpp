@@ -12,4 +12,5 @@ namespace HwTest {
     void runRtosAndGpioTests();
     void runSignalTests();
     void runLedIntegrityTests();
+    void runBridgeTests();
 }
