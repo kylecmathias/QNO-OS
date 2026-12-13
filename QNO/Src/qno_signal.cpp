@@ -56,7 +56,7 @@ namespace {
     bool adc_calibrated = false;
     bool cordic_configured = false;
 
-    uint16_t dac_wave_buf[2][MAX_WAVE_SAMPLES]{};
+    uint32_t dac_wave_buf[2][MAX_WAVE_SAMPLES]{};
     DMA_NodeTypeDef dac_dma_node[2]{};
     DMA_QListTypeDef dac_dma_queue[2]{};
     bool dac_dma_linked[2] = { false, false };
@@ -292,11 +292,11 @@ namespace {
                 .Direction = DMA_MEMORY_TO_PERIPH,
                 .SrcInc = DMA_SINC_INCREMENTED,
                 .DestInc = DMA_DINC_FIXED,
-                .SrcDataWidth = DMA_SRC_DATAWIDTH_HALFWORD,
-                .DestDataWidth = DMA_DEST_DATAWIDTH_HALFWORD,
+                .SrcDataWidth = DMA_SRC_DATAWIDTH_WORD,
+                .DestDataWidth = DMA_DEST_DATAWIDTH_WORD,
                 .SrcBurstLength = 1U,
                 .DestBurstLength = 1U,
-                .TransferAllocatedPort = DMA_SRC_ALLOCATED_PORT0 | DMA_DEST_ALLOCATED_PORT0,
+                .TransferAllocatedPort = DMA_SRC_ALLOCATED_PORT0 | DMA_DEST_ALLOCATED_PORT1,
                 .TransferEventMode = DMA_TCEM_BLOCK_TRANSFER,
                 .Mode = DMA_NORMAL
             },
@@ -307,9 +307,9 @@ namespace {
             .TriggerConfig = {
                 .TriggerPolarity = DMA_TRIG_POLARITY_MASKED
             },
-            .SrcAddress = reinterpret_cast<uint32_t>(dac_wave_buf[idx]),
-            .DstAddress = reinterpret_cast<uint32_t>((idx == 0U) ? &DAC1->DHR12R1 : &DAC1->DHR12R2),
-            .DataSize = MAX_WAVE_SAMPLES * sizeof(uint16_t)
+            .SrcAddress = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(dac_wave_buf[idx])),
+            .DstAddress = static_cast<uint32_t>(reinterpret_cast<uintptr_t>((idx == 0U) ? &DAC1->DHR12R1 : &DAC1->DHR12R2)),
+            .DataSize = MAX_WAVE_SAMPLES * sizeof(uint32_t)
         };
     
         if (HAL_DMAEx_List_BuildNode(&node_cfg, &dac_dma_node[idx]) != HAL_OK) return false;
@@ -355,7 +355,7 @@ namespace {
         return static_cast<uint16_t>(clamped + 0.5f);
     }
 
-    void fillWaveBuffer(uint16_t* dst, uint32_t num_samples, QNO::Signal::Waveform wave, uint16_t amplitude, float phase_rad, float offset_mv) {
+    void fillWaveBuffer(uint32_t* dst, uint32_t num_samples, QNO::Signal::Waveform wave, uint16_t amplitude, float phase_rad, float offset_mv) {
         double phase_turns = std::fmod(static_cast<double>(phase_rad), TWO_PI) / TWO_PI;
         if (phase_turns < 0.0) phase_turns += 1.0;
 
@@ -610,7 +610,7 @@ namespace QNO::Signal {
         configureDACChannel(dac_ch, DAC_TRIGGER_T7_TRGO);
         configureTim7SampleRate(sample_rate_hz);
 
-        if (HAL_DAC_Start_DMA(&hdac1, dac_ch, reinterpret_cast<const uint32_t*>(dac_wave_buf[idx]), num_samples, DAC_ALIGN_12B_R) == HAL_OK) {
+        if (HAL_DAC_Start_DMA(&hdac1, dac_ch, dac_wave_buf[idx], num_samples, DAC_ALIGN_12B_R) == HAL_OK) {
             dac_gen_active[idx] = true;
             HAL_TIM_Base_Start(&htim7);
         }

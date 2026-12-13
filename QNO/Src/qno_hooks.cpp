@@ -1,4 +1,5 @@
 #include "qno_hooks.hpp"
+#include "qno_config.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -8,25 +9,34 @@
 namespace {
     inline constexpr uint32_t UART_SPIN_LIMIT = 1000000U;
     inline constexpr char HEX_DIGITS[] = "0123456789ABCDEF";
+
+    USART_TypeDef* panicUart() {
+#if defined(QNO_STDIO_LPUART1) && QNO_STDIO_LPUART1
+        return LPUART1;
+#else
+        return USART1;
+#endif
+    }
 }
 
 namespace QNO::Panic {
-    // Emergency polled UART output directly on USART1 registers:
+    // Emergency polled UART output directly on registers:
     // safe to call with interrupts disabled, on a corrupted stack, or when the heap is exhausted.
     void putc(char c) {
-        if ((USART1->CR1 & (USART_CR1_UE | USART_CR1_TE)) != (USART_CR1_UE | USART_CR1_TE)) {
+        USART_TypeDef* uart = panicUart();
+        if ((uart->CR1 & (USART_CR1_UE | USART_CR1_TE)) != (USART_CR1_UE | USART_CR1_TE)) {
             return;
         }
 
         uint32_t spins = UART_SPIN_LIMIT;
-        while (((USART1->ISR & USART_ISR_TXE_TXFNF) == 0U) && (spins > 0U)) {
+        while (((uart->ISR & USART_ISR_TXE_TXFNF) == 0U) && (spins > 0U)) {
             --spins;
         }
         if (spins == 0U) {
             return;
         }
 
-        USART1->TDR = static_cast<uint8_t>(c);
+        uart->TDR = static_cast<uint8_t>(c);
     }
 
     void puts(const char* s) {
@@ -76,12 +86,13 @@ namespace QNO::Panic {
     }
 
     void flush() {
-        if ((USART1->CR1 & (USART_CR1_UE | USART_CR1_TE)) != (USART_CR1_UE | USART_CR1_TE)) {
+        USART_TypeDef* uart = panicUart();
+        if ((uart->CR1 & (USART_CR1_UE | USART_CR1_TE)) != (USART_CR1_UE | USART_CR1_TE)) {
             return;
         }
 
         uint32_t spins = UART_SPIN_LIMIT;
-        while (((USART1->ISR & USART_ISR_TC) == 0U) && (spins > 0U)) {
+        while (((uart->ISR & USART_ISR_TC) == 0U) && (spins > 0U)) {
             --spins;
         }
     }

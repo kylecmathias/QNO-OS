@@ -1,14 +1,15 @@
-# Usage: 
-# .\flash.ps1  #
+# Usage:
+# .\flash.ps1
 # .\flash.ps1 -Build
 # .\flash.ps1 -Preset Release -Build
-
+# .\flash.ps1 -Preset HwTests -Build -Monitor
 
 param(
-    [ValidateSet("Debug", "Release")]
+    [ValidateSet("Debug", "Release", "HwTests")]
     [string]$Preset = "Debug",
 
-    [switch]$Build
+    [switch]$Build,
+    [switch]$Monitor
 )
 
 $ErrorActionPreference = "Stop"
@@ -17,14 +18,25 @@ $UNOQ_USER       = "arduino"
 $UNOQ_IP         = "10.0.0.148"
 $UNOQ_PORT       = 22
 $REMOTE_DIR      = "/tmp"
+$SERIAL_DEV      = "/dev/ttyHS1"
+$SERIAL_BAUD     = 115200
 
 $OPENOCD_DIR     = "/opt/openocd"
 $OPENOCD_CFG     = "openocd_gpiod.cfg"
 
 $PROJECT_NAME    = "QNO-OS"
-$FLASH_BASE_ADDR = "0x08000000" 
+$FLASH_BASE_ADDR = "0x08000000"
 
 if ($Build) {
+    $ninjaFile = Join-Path $PSScriptRoot "build\$Preset\build.ninja"
+    if (-not (Test-Path $ninjaFile)) {
+        Write-Host "[0/3] Configuring preset '$Preset'..." -ForegroundColor Cyan
+        cmake --preset $Preset
+        if ($LASTEXITCODE -ne 0) {
+            throw "Configure failed with exit code $LASTEXITCODE."
+        }
+    }
+
     Write-Host "[1/3] Building preset '$Preset'..." -ForegroundColor Cyan
     cmake --build --preset $Preset
     if ($LASTEXITCODE -ne 0) {
@@ -60,12 +72,28 @@ if ($LASTEXITCODE -ne 0) {
     throw "SCP upload failed with exit code $LASTEXITCODE."
 }
 
-Write-Host "Flashing STM32U585 via OpenOCD..." -ForegroundColor Cyan
-$openocdCmd = "$OPENOCD_DIR/bin/openocd -s $OPENOCD_DIR -f $OPENOCD_CFG -c 'reset_config srst_only srst_push_pull; program $remotePath$addrArg verify reset exit' && rm -f $remotePath"
+if ($Monitor) {
+    Write-Host "Flashing STM32U585 via OpenOCD (holding reset until serial monitor attaches)..." -ForegroundColor Cyan
+    $flashCmd = "$OPENOCD_DIR/bin/openocd -s $OPENOCD_DIR -f $OPENOCD_CFG -c 'reset_config srst_only srst_push_pull; program $remotePath$addrArg verify exit' && rm -f $remotePath"
+    ssh -p $UNOQ_PORT $sshTarget $flashCmd
+    if ($LASTEXITCODE -ne 0) {
+        throw "OpenOCD flash failed with exit code $LASTEXITCODE."
+    }
 
-ssh -p $UNOQ_PORT $sshTarget $openocdCmd
-if ($LASTEXITCODE -ne 0) {
-    throw "OpenOCD flash failed with exit code $LASTEXITCODE."
+    Write-Host "Attaching to $SERIAL_DEV ($SERIAL_BAUD baud, RTS/CTS) and resetting STM32... (Ctrl+C to exit)" -ForegroundColor Green
+    $monitorCmd = "if [ ! -e $SERIAL_DEV ]; then echo 'ERROR: $SERIAL_DEV not found on UNO Q'; exit 1; fi; " +
+                  "if command -v fuser >/dev/null 2>&1 && fuser $SERIAL_DEV >/dev/null 2>&1; then " +
+                  "echo 'WARNING: another process (likely arduino-router) is holding $SERIAL_DEV - stop it with: sudo systemctl stop arduino-router'; fi; " +
+                  "stty -F $SERIAL_DEV $SERIAL_BAUD cs8 -cstopb -parenb crtscts raw -echo; " +
+                  "(sleep 0.3; $OPENOCD_DIR/bin/openocd -s $OPENOCD_DIR -f $OPENOCD_CFG -c 'reset_config srst_only srst_push_pull; init; reset run; shutdown' >/dev/null 2>&1) & " +
+                  "exec cat $SERIAL_DEV"
+    ssh -t -p $UNOQ_PORT $sshTarget $monitorCmd
+} else {
+    Write-Host "Flashing STM32U585 via OpenOCD..." -ForegroundColor Cyan
+    $openocdCmd = "$OPENOCD_DIR/bin/openocd -s $OPENOCD_DIR -f $OPENOCD_CFG -c 'reset_config srst_only srst_push_pull; program $remotePath$addrArg verify reset exit' && rm -f $remotePath"
+    ssh -p $UNOQ_PORT $sshTarget $openocdCmd
+    if ($LASTEXITCODE -ne 0) {
+        throw "OpenOCD flash failed with exit code $LASTEXITCODE."
+    }
+    Write-Host "Flash complete and MCU reset!" -ForegroundColor Green
 }
-
-Write-Host "Flash complete and MCU reset!" -ForegroundColor Green

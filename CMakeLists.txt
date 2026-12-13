@@ -42,10 +42,20 @@ file(GLOB_RECURSE QNO_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Qno/Src/*.cpp"
 )
 
-file(GLOB_RECURSE USER_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/Src/*.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Src/*.cpp"
-)
+option(QNO_HW_TESTS "Build on-target hardware self-tests instead of Src/ user app" OFF)
+
+if(QNO_HW_TESTS)
+    message(STATUS "QNO-OS target app: Tests/Hardware (on-target hardware self-tests)")
+    file(GLOB_RECURSE USER_SOURCES CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Hardware/*.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Hardware/*.cpp"
+    )
+else()
+    file(GLOB_RECURSE USER_SOURCES CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Src/*.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Src/*.cpp"
+    )
+endif()
 
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${QNO_SOURCES}

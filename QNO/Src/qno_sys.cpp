@@ -104,7 +104,7 @@ extern "C" __attribute__((used, noreturn)) void qno_fault_dump(const QnoFaultFra
 
         QNO::Panic::puts("  R3   = "); QNO::Panic::putHex(frame->r3);
         QNO::Panic::puts("  R12  = "); QNO::Panic::putHex(frame->r12);
-        QNO::Panic::puts("  SP   = "); QNO::Panic::putHex(reinterpret_cast<uint32_t>(frame));
+        QNO::Panic::puts("  SP   = "); QNO::Panic::putHex(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(frame)));
         QNO::Panic::puts("\n");
     }
 
@@ -125,6 +125,7 @@ extern "C" __attribute__((used, noreturn)) void qno_fault_dump(const QnoFaultFra
     QNO::Panic::halt();
 }
 
+#if defined(__arm__) || defined(__thumb__)
 extern "C" __attribute__((naked)) void HardFault_Handler(void) {
     __asm volatile(
         "tst lr, #4         \n"
@@ -139,6 +140,7 @@ extern "C" __attribute__((naked)) void HardFault_Handler(void) {
 extern "C" void MemManage_Handler(void)  __attribute__((alias("HardFault_Handler")));
 extern "C" void BusFault_Handler(void)   __attribute__((alias("HardFault_Handler")));
 extern "C" void UsageFault_Handler(void) __attribute__((alias("HardFault_Handler")));
+#endif /* #if defined(__arm__) || defined(__thumb__) */
 
 namespace QNO::Sys {
     void init() {
@@ -147,10 +149,15 @@ namespace QNO::Sys {
         boot_reset_reason = decodeResetReason(RCC->CSR);
         RCC->CSR |= RCC_CSR_RMVF;
 
-        SCB->SHCSR |= SCB_SHCSR_MEMFAULTENA_Msk
-                    | SCB_SHCSR_BUSFAULTENA_Msk
-                    | SCB_SHCSR_USGFAULTENA_Msk;
+        SCB->SHCSR |= SCB_SHCSR_MEMFAULTENA_Msk | SCB_SHCSR_BUSFAULTENA_Msk | SCB_SHCSR_USGFAULTENA_Msk;
         SCB->CCR   |= SCB_CCR_DIV_0_TRP_Msk;
+
+        // FreeRTOS heap_4 lazily initializes xFreeBytesRemaining on the first pvPortMalloc().
+        // Prime it once here so getHeapStats() reports real free bytes even for static-only boots.
+        if (void* probe = pvPortMalloc(1U); probe != nullptr) {
+            vPortFree(probe);
+            xPortResetHeapMinimumEverFreeHeapSize();
+        }
 
         initialized = true;
     }

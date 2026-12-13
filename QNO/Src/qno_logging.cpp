@@ -13,6 +13,12 @@
 namespace {
     inline constexpr uint32_t UART_TX_TIMEOUT_MS = 100U;
 
+#if defined(QNO_STDIO_LPUART1) && QNO_STDIO_LPUART1
+    UART_HandleTypeDef* const STDIO_UART = &hlpuart1;
+#else
+    UART_HandleTypeDef* const STDIO_UART = &huart1;
+#endif
+
     QNO::Mutex uart_tx_mutex{};
     QNO::Mutex uart_rx_mutex{};
 
@@ -26,7 +32,7 @@ namespace {
         int remaining = len;
         while (remaining > 0) {
             const uint16_t chunk = (remaining > 0xFFFF) ? 0xFFFFU : static_cast<uint16_t>(remaining);
-            if (HAL_UART_Transmit(&huart1, const_cast<uint8_t*>(data), chunk, UART_TX_TIMEOUT_MS) != HAL_OK) {
+            if (HAL_UART_Transmit(STDIO_UART, const_cast<uint8_t*>(data), chunk, UART_TX_TIMEOUT_MS) != HAL_OK) {
                 break;
             }
             data += chunk;
@@ -49,7 +55,7 @@ namespace Logging {
         __disable_irq();
 
     #ifdef ENABLE_LOGGING
-        const uint32_t caller = reinterpret_cast<uint32_t>(__builtin_return_address(0));
+        const uint32_t caller = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(__builtin_return_address(0)));
 
         QNO::Panic::puts("\n");
         QNO::Panic::puts(Red);
@@ -82,10 +88,10 @@ extern "C" int __io_putchar(int ch) {
     if (canUseMutex()) {
         QNO::LockGuard guard(uart_tx_mutex);
         if (!guard) return -1;
-        HAL_UART_Transmit(&huart1, &c, 1, UART_TX_TIMEOUT_MS);
+        HAL_UART_Transmit(STDIO_UART, &c, 1, UART_TX_TIMEOUT_MS);
         return ch;
     }
-    HAL_UART_Transmit(&huart1, &c, 1, UART_TX_TIMEOUT_MS);
+    HAL_UART_Transmit(STDIO_UART, &c, 1, UART_TX_TIMEOUT_MS);
     return ch;
 }
 
@@ -94,10 +100,10 @@ extern "C" int __io_getchar(void) {
     if (canUseMutex()) {
         QNO::LockGuard guard(uart_rx_mutex);
         if (!guard) return -1;
-        HAL_UART_Receive(&huart1, &c, 1, HAL_MAX_DELAY);
+        HAL_UART_Receive(STDIO_UART, &c, 1, HAL_MAX_DELAY);
         return c;
     }
-    HAL_UART_Receive(&huart1, &c, 1, HAL_MAX_DELAY);
+    HAL_UART_Receive(STDIO_UART, &c, 1, HAL_MAX_DELAY);
     return c;
 }
 
@@ -127,7 +133,7 @@ extern "C" int _read(int file, char* ptr, int len) {
         if (!guard) return 0;
         for (int i = 0; i < len; ++i) {
             uint8_t c = 0;
-            HAL_UART_Receive(&huart1, &c, 1, HAL_MAX_DELAY);
+            HAL_UART_Receive(STDIO_UART, &c, 1, HAL_MAX_DELAY);
             ptr[i] = static_cast<char>(c);
         }
         return len;
@@ -135,7 +141,7 @@ extern "C" int _read(int file, char* ptr, int len) {
 
     for (int i = 0; i < len; ++i) {
         uint8_t c = 0;
-        HAL_UART_Receive(&huart1, &c, 1, HAL_MAX_DELAY);
+        HAL_UART_Receive(STDIO_UART, &c, 1, HAL_MAX_DELAY);
         ptr[i] = static_cast<char>(c);
     }
     return len;
