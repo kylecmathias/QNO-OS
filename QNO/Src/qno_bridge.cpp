@@ -265,17 +265,26 @@ namespace {
     }
 }
 
+extern "C" __attribute__((weak)) void qno_usart1_rx_cplt_isr() {}
+extern "C" __attribute__((weak)) void qno_usart1_error_isr() {}
+
 extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef* huart) {
-    if (huart != nullptr && huart->Instance == LPUART1) {
+    if (huart == nullptr) return;
+    if (huart->Instance == LPUART1) {
         ringPushFromISR(rx_isr_byte);
         HAL_UART_Receive_IT(&hlpuart1, &rx_isr_byte, 1U);
         rx_sem.postFromISR();
+    } else if (huart->Instance == USART1) {
+        qno_usart1_rx_cplt_isr();
     }
 }
 
 extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef* huart) {
-    if (huart != nullptr && huart->Instance == LPUART1) {
+    if (huart == nullptr) return;
+    if (huart->Instance == LPUART1) {
         HAL_UART_Receive_IT(&hlpuart1, &rx_isr_byte, 1U);
+    } else if (huart->Instance == USART1) {
+        qno_usart1_error_isr();
     }
 }
 
