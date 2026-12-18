@@ -91,7 +91,6 @@ namespace {
     size_t deferred_tail = 0U;
     size_t deferred_count = 0U;
 
-    uint8_t rpc_reply_buf[QNO::Rail::MAX_PAYLOAD_SIZE]{};
     QNO::Mutex tx_mutex{};
     QNO::Mutex reg_mutex{};
     QNO::Mutex pending_mutex{};
@@ -235,15 +234,16 @@ namespace {
         }
 
         st_rpc_calls.fetch_add(1U, std::memory_order_relaxed);
+        uint8_t reply_buf[QNO::Rail::MAX_PAYLOAD_SIZE]{};
         size_t reply_len = 0U;
-        const bool ok = handler(args, std::span<uint8_t>(rpc_reply_buf, QNO::Rail::MAX_PAYLOAD_SIZE), reply_len, ctx) && (reply_len <= QNO::Rail::MAX_PAYLOAD_SIZE);
+        const bool ok = handler(args, std::span<uint8_t>(reply_buf, sizeof(reply_buf)), reply_len, ctx) && (reply_len <= sizeof(reply_buf));
         if (!ok) {
             st_rpc_errors.fetch_add(1U, std::memory_order_relaxed);
         }
 
         if (wants_reply) {
             const uint8_t rf = static_cast<uint8_t>(QNO::Rail::FLAG_RPC | QNO::Rail::FLAG_RESPONSE | QNO::Rail::FLAG_FIRST | QNO::Rail::FLAG_LAST | (ok ? 0U : QNO::Rail::FLAG_ERROR));
-            enqueueSingleSlot(fn_id, rf, seq, ok ? std::span<const uint8_t>(rpc_reply_buf, reply_len) : std::span<const uint8_t>{});
+            enqueueSingleSlot(fn_id, rf, seq, ok ? std::span<const uint8_t>(reply_buf, reply_len) : std::span<const uint8_t>{});
         }
     }
 
@@ -487,8 +487,16 @@ namespace {
     }
 }
 
+extern "C" __attribute__((weak)) void qno_spi2_txrx_cplt_isr() {}
+extern "C" __attribute__((weak)) void qno_spi2_error_isr() {}
+
 extern "C" void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef* hspi) {
-    if (hspi == nullptr || hspi->Instance != SPI3) return;
+    if (hspi == nullptr) return;
+    if (hspi->Instance == SPI2) {
+        qno_spi2_txrx_cplt_isr();
+        return;
+    }
+    if (hspi->Instance != SPI3) return;
 
     //advance tx_tail if the completed DMA transfer sent a real queued slot
     if (dma_tx_in_flight) {
@@ -519,7 +527,12 @@ extern "C" void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef* hspi) {
 }
 
 extern "C" void HAL_SPI_ErrorCallback(SPI_HandleTypeDef* hspi) {
-    if (hspi == nullptr || hspi->Instance != SPI3) return;
+    if (hspi == nullptr) return;
+    if (hspi->Instance == SPI2) {
+        qno_spi2_error_isr();
+        return;
+    }
+    if (hspi->Instance != SPI3) return;
     st_spi_errors.fetch_add(1U, std::memory_order_relaxed);
     dma_tx_in_flight = false;
     armNextSpiDmaFromISR();
