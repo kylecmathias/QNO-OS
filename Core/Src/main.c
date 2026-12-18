@@ -23,6 +23,7 @@
 #include "cordic.h"
 #include "crc.h"
 #include "dac.h"
+#include "fdcan.h"
 #include "fmac.h"
 #include "gpdma.h"
 #include "hash.h"
@@ -139,6 +140,7 @@ int main(void)
   MX_TIM5_Init();
   MX_TIM8_Init();
   MX_TIM16_Init();
+  MX_FDCAN1_Init();
   /* USER CODE BEGIN 2 */
   qno_boot();
   /* USER CODE END 2 */

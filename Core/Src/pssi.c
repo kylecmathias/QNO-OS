@@ -25,6 +25,7 @@
 /* USER CODE END 0 */
 
 PSSI_HandleTypeDef hpssi;
+DMA_HandleTypeDef handle_GPDMA1_Channel15;
 
 /* PSSI init function */
 void MX_PSSI_Init(void)
@@ -125,6 +126,34 @@ void HAL_PSSI_MspInit(PSSI_HandleTypeDef* pssiHandle)
     GPIO_InitStruct.Alternate = GPIO_AF10_PSSI;
     HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
 
+    /* PSSI DMA Init */
+    /* GPDMA1_REQUEST_DCMI_PSSI_PSSIRX Init */
+    handle_GPDMA1_Channel15.Instance = GPDMA1_Channel15;
+    handle_GPDMA1_Channel15.Init.Request = GPDMA1_REQUEST_DCMI_PSSI;
+    handle_GPDMA1_Channel15.Init.BlkHWRequest = DMA_BREQ_SINGLE_BURST;
+    handle_GPDMA1_Channel15.Init.Direction = DMA_PERIPH_TO_MEMORY;
+    handle_GPDMA1_Channel15.Init.SrcInc = DMA_SINC_FIXED;
+    handle_GPDMA1_Channel15.Init.DestInc = DMA_DINC_INCREMENTED;
+    handle_GPDMA1_Channel15.Init.SrcDataWidth = DMA_SRC_DATAWIDTH_WORD;
+    handle_GPDMA1_Channel15.Init.DestDataWidth = DMA_DEST_DATAWIDTH_WORD;
+    handle_GPDMA1_Channel15.Init.Priority = DMA_LOW_PRIORITY_LOW_WEIGHT;
+    handle_GPDMA1_Channel15.Init.SrcBurstLength = 1;
+    handle_GPDMA1_Channel15.Init.DestBurstLength = 1;
+    handle_GPDMA1_Channel15.Init.TransferAllocatedPort = DMA_SRC_ALLOCATED_PORT0|DMA_DEST_ALLOCATED_PORT0;
+    handle_GPDMA1_Channel15.Init.TransferEventMode = DMA_TCEM_BLOCK_TRANSFER;
+    handle_GPDMA1_Channel15.Init.Mode = DMA_NORMAL;
+    if (HAL_DMA_Init(&handle_GPDMA1_Channel15) != HAL_OK)
+    {
+      Error_Handler();
+    }
+
+    __HAL_LINKDMA(pssiHandle, hdmarx, handle_GPDMA1_Channel15);
+
+    if (HAL_DMA_ConfigChannelAttributes(&handle_GPDMA1_Channel15, DMA_CHANNEL_NPRIV) != HAL_OK)
+    {
+      Error_Handler();
+    }
+
     /* PSSI interrupt Init */
     HAL_NVIC_SetPriority(DCMI_PSSI_IRQn, 6, 0);
     HAL_NVIC_EnableIRQ(DCMI_PSSI_IRQn);
@@ -165,6 +194,9 @@ void HAL_PSSI_MspDeInit(PSSI_HandleTypeDef* pssiHandle)
     HAL_GPIO_DeInit(GPIOC, GPIO_PIN_9|GPIO_PIN_8|GPIO_PIN_7|GPIO_PIN_6);
 
     HAL_GPIO_DeInit(GPIOD, GPIO_PIN_8|GPIO_PIN_9);
+
+    /* PSSI DMA DeInit */
+    HAL_DMA_DeInit(pssiHandle->hdmarx);
 
     /* PSSI interrupt Deinit */
     HAL_NVIC_DisableIRQ(DCMI_PSSI_IRQn);
