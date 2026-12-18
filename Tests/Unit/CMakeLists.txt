@@ -87,3 +87,42 @@ qno_add_test(test_rail
     "${QNO_ROOT}/QNO/Src/qno_rail.cpp"
     "${QNO_ROOT}/QNO/Src/qno_lock.cpp"
 )
+
+qno_add_test(test_spi
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_spi.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_spi.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_gpio.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_lock.cpp"
+)
+
+qno_add_test(test_i2c
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_i2c.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_i2c.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_time.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_lock.cpp"
+)
+
+qno_add_test(test_uart
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_uart.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_uart.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_time.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_lock.cpp"
+)
+
+qno_add_test(test_can
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_can.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_can.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_lock.cpp"
+)
+
+qno_add_test(test_sai
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_sai.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_sai.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_lock.cpp"
+)
+
+qno_add_test(test_pssi
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_pssi.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_pssi.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_lock.cpp"
+)

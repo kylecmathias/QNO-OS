@@ -270,24 +270,296 @@ inline constexpr uint32_t ADC_OFFSET_NONE = 0U;
 inline constexpr uint32_t ADC_CALIB_OFFSET_LINEARITY = 1U;
 
 // ---- UART / LPUART ----
+#define UART_WORDLENGTH_8B          0x00000000U
+#define UART_WORDLENGTH_9B          0x00001000U
+#define UART_STOPBITS_1             0x00000000U
+#define UART_STOPBITS_2             0x00002000U
+#define UART_PARITY_NONE            0x00000000U
+#define UART_PARITY_EVEN            0x00000400U
+#define UART_PARITY_ODD             0x00000600U
+#define HAL_UART_RXEVENT_TC         0x00000000U
+#define HAL_UART_RXEVENT_HT         0x00000001U
+#define HAL_UART_RXEVENT_IDLE       0x00000002U
+
 struct USART_TypeDef {
     uint32_t CR1 = 0;
     uint32_t ISR = 0;
     uint32_t TDR = 0;
 };
 
+struct UART_InitTypeDef {
+    uint32_t BaudRate = 115200U;
+    uint32_t WordLength = UART_WORDLENGTH_8B;
+    uint32_t StopBits = UART_STOPBITS_1;
+    uint32_t Parity = UART_PARITY_NONE;
+};
+
+struct DMA_HandleTypeDef;
+
 struct UART_HandleTypeDef {
     USART_TypeDef* Instance = nullptr;
+    UART_InitTypeDef Init{};
+    DMA_HandleTypeDef* hdmatx = nullptr;
+    DMA_HandleTypeDef* hdmarx = nullptr;
+    uint32_t RxEventType = HAL_UART_RXEVENT_TC;
 };
 
 // ---- SPI ----
+#define SPI_MODE_MASTER             0x00000001U
+#define SPI_MODE_SLAVE              0x00000000U
+#define SPI_DIRECTION_2LINES        0x00000000U
+#define SPI_DATASIZE_4BIT           0x00000003U
+#define SPI_DATASIZE_8BIT           0x00000007U
+#define SPI_POLARITY_LOW            0x00000000U
+#define SPI_POLARITY_HIGH           0x00000001U
+#define SPI_PHASE_1EDGE             0x00000000U
+#define SPI_PHASE_2EDGE             0x00000001U
+#define SPI_NSS_SOFT                0x00000001U
+#define SPI_FIRSTBIT_MSB            0x00000000U
+#define SPI_FIRSTBIT_LSB            0x00000001U
+#define SPI_NSS_PULSE_DISABLE       0x00000000U
+#define SPI_NSS_PULSE_ENABLE        0x00000001U
+#define SPI_BAUDRATEPRESCALER_2     0x00000000U
+#define SPI_BAUDRATEPRESCALER_4     0x00000001U
+#define SPI_BAUDRATEPRESCALER_8     0x00000002U
+#define SPI_BAUDRATEPRESCALER_16    0x00000003U
+#define SPI_BAUDRATEPRESCALER_32    0x00000004U
+#define SPI_BAUDRATEPRESCALER_64    0x00000005U
+#define SPI_BAUDRATEPRESCALER_128   0x00000006U
+#define SPI_BAUDRATEPRESCALER_256   0x00000007U
+
 struct SPI_TypeDef {
     uint32_t CR1 = 0;
     uint32_t SR = 0;
 };
 
+struct SPI_InitTypeDef {
+    uint32_t Mode = SPI_MODE_MASTER;
+    uint32_t Direction = SPI_DIRECTION_2LINES;
+    uint32_t DataSize = SPI_DATASIZE_4BIT;
+    uint32_t CLKPolarity = SPI_POLARITY_LOW;
+    uint32_t CLKPhase = SPI_PHASE_1EDGE;
+    uint32_t NSS = SPI_NSS_SOFT;
+    uint32_t BaudRatePrescaler = SPI_BAUDRATEPRESCALER_8;
+    uint32_t FirstBit = SPI_FIRSTBIT_MSB;
+    uint32_t NSSPMode = SPI_NSS_PULSE_ENABLE;
+};
+
+struct DMA_HandleTypeDef;
+
 struct SPI_HandleTypeDef {
     SPI_TypeDef* Instance = nullptr;
+    SPI_InitTypeDef Init{};
+    DMA_HandleTypeDef* hdmatx = nullptr;
+    DMA_HandleTypeDef* hdmarx = nullptr;
+};
+
+// ---- I2C ----
+#define I2C_MEMADD_SIZE_8BIT        0x00000001U
+#define I2C_MEMADD_SIZE_16BIT       0x00000010U
+#define I2C_ANALOGFILTER_ENABLE     0x00000000U
+#define I2C_ANALOGFILTER_DISABLE    0x00001000U
+
+struct I2C_TypeDef {
+    uint32_t CR1 = 0;
+    uint32_t TIMINGR = 0;
+};
+
+struct I2C_InitTypeDef {
+    uint32_t Timing = 0x30909DECU;
+};
+
+struct I2C_HandleTypeDef {
+    I2C_TypeDef* Instance = nullptr;
+    I2C_InitTypeDef Init{};
+    DMA_HandleTypeDef* hdmatx = nullptr;
+    DMA_HandleTypeDef* hdmarx = nullptr;
+};
+
+// ---- FDCAN ----
+#define FDCAN_CLOCK_DIV1                0U
+#define FDCAN_FRAME_CLASSIC             0U
+#define FDCAN_FRAME_FD_NO_BRS           1U
+#define FDCAN_FRAME_FD_BRS              2U
+#define FDCAN_MODE_NORMAL               0U
+#define FDCAN_MODE_BUS_MONITORING       1U
+#define FDCAN_MODE_INTERNAL_LOOPBACK    2U
+#define FDCAN_MODE_EXTERNAL_LOOPBACK    3U
+#define FDCAN_TX_FIFO_OPERATION         0U
+#define FDCAN_STANDARD_ID               0U
+#define FDCAN_EXTENDED_ID               1U
+#define FDCAN_DATA_FRAME                0U
+#define FDCAN_REMOTE_FRAME              1U
+#define FDCAN_ESI_ACTIVE                0U
+#define FDCAN_BRS_OFF                   0U
+#define FDCAN_BRS_ON                    1U
+#define FDCAN_CLASSIC_CAN               0U
+#define FDCAN_FD_CAN                    1U
+#define FDCAN_NO_TX_EVENTS              0U
+#define FDCAN_FILTER_RANGE              0U
+#define FDCAN_FILTER_DUAL               1U
+#define FDCAN_FILTER_MASK               2U
+#define FDCAN_FILTER_DISABLE            0U
+#define FDCAN_FILTER_TO_RXFIFO0         1U
+#define FDCAN_FILTER_TO_RXFIFO1         2U
+#define FDCAN_ACCEPT_IN_RX_FIFO0        0U
+#define FDCAN_REJECT                    2U
+#define FDCAN_FILTER_REMOTE             0U
+#define FDCAN_RX_FIFO0                  0U
+#define FDCAN_RX_FIFO1                  1U
+#define FDCAN_IT_RX_FIFO0_NEW_MESSAGE   0x0001U
+#define FDCAN_IT_RX_FIFO0_MESSAGE_LOST  0x0004U
+#define FDCAN_IT_RX_FIFO1_NEW_MESSAGE   0x0008U
+#define FDCAN_IT_RX_FIFO1_MESSAGE_LOST  0x0020U
+#define FDCAN_IT_TX_FIFO_EMPTY          0x0200U
+#define FDCAN_DLC_BYTES_0               0x00000000U
+#define FDCAN_DLC_BYTES_1               0x00010000U
+#define FDCAN_DLC_BYTES_2               0x00020000U
+#define FDCAN_DLC_BYTES_3               0x00030000U
+#define FDCAN_DLC_BYTES_4               0x00040000U
+#define FDCAN_DLC_BYTES_5               0x00050000U
+#define FDCAN_DLC_BYTES_6               0x00060000U
+#define FDCAN_DLC_BYTES_7               0x00070000U
+#define FDCAN_DLC_BYTES_8               0x00080000U
+#define FDCAN_DLC_BYTES_12              0x00090000U
+#define FDCAN_DLC_BYTES_16              0x000A0000U
+#define FDCAN_DLC_BYTES_20              0x000B0000U
+#define FDCAN_DLC_BYTES_24              0x000C0000U
+#define FDCAN_DLC_BYTES_32              0x000D0000U
+#define FDCAN_DLC_BYTES_48              0x000E0000U
+#define FDCAN_DLC_BYTES_64              0x000F0000U
+
+struct FDCAN_GlobalTypeDef {
+    uint32_t CCCR = 0;
+};
+
+struct FDCAN_InitTypeDef {
+    uint32_t ClockDivider = FDCAN_CLOCK_DIV1;
+    uint32_t FrameFormat = FDCAN_FRAME_CLASSIC;
+    uint32_t Mode = FDCAN_MODE_NORMAL;
+    FunctionalState AutoRetransmission = DISABLE;
+    FunctionalState TransmitPause = DISABLE;
+    FunctionalState ProtocolException = DISABLE;
+    uint32_t NominalPrescaler = 16U;
+    uint32_t NominalSyncJumpWidth = 1U;
+    uint32_t NominalTimeSeg1 = 1U;
+    uint32_t NominalTimeSeg2 = 1U;
+    uint32_t DataPrescaler = 1U;
+    uint32_t DataSyncJumpWidth = 1U;
+    uint32_t DataTimeSeg1 = 1U;
+    uint32_t DataTimeSeg2 = 1U;
+    uint32_t StdFiltersNbr = 0U;
+    uint32_t ExtFiltersNbr = 0U;
+    uint32_t TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
+};
+
+struct FDCAN_FilterTypeDef {
+    uint32_t IdType = 0;
+    uint32_t FilterIndex = 0;
+    uint32_t FilterType = 0;
+    uint32_t FilterConfig = 0;
+    uint32_t FilterID1 = 0;
+    uint32_t FilterID2 = 0;
+};
+
+struct FDCAN_TxHeaderTypeDef {
+    uint32_t Identifier = 0;
+    uint32_t IdType = 0;
+    uint32_t TxFrameType = 0;
+    uint32_t DataLength = 0;
+    uint32_t ErrorStateIndicator = 0;
+    uint32_t BitRateSwitch = 0;
+    uint32_t FDFormat = 0;
+    uint32_t TxEventFifoControl = 0;
+    uint32_t MessageMarker = 0;
+};
+
+struct FDCAN_RxHeaderTypeDef {
+    uint32_t Identifier = 0;
+    uint32_t IdType = 0;
+    uint32_t RxFrameType = 0;
+    uint32_t DataLength = 0;
+    uint32_t ErrorStateIndicator = 0;
+    uint32_t BitRateSwitch = 0;
+    uint32_t FDFormat = 0;
+    uint32_t RxTimestamp = 0;
+    uint32_t FilterIndex = 0;
+    uint32_t IsFilterMatchingFrame = 0;
+};
+
+struct FDCAN_ProtocolStatusTypeDef {
+    uint32_t ErrorPassive = 0;
+    uint32_t Warning = 0;
+    uint32_t BusOff = 0;
+};
+
+struct FDCAN_ErrorCountersTypeDef {
+    uint32_t TxErrorCnt = 0;
+    uint32_t RxErrorCnt = 0;
+};
+
+struct FDCAN_HandleTypeDef {
+    FDCAN_GlobalTypeDef* Instance = nullptr;
+    FDCAN_InitTypeDef Init{};
+};
+
+// ---- SAI ----
+#define SAI_AUDIO_FREQUENCY_8K          8000U
+#define SAI_AUDIO_FREQUENCY_16K         16000U
+#define SAI_AUDIO_FREQUENCY_32K         32000U
+#define SAI_AUDIO_FREQUENCY_44K         44100U
+#define SAI_AUDIO_FREQUENCY_48K         48000U
+#define SAI_AUDIO_FREQUENCY_96K         96000U
+
+struct SAI_Block_TypeDef {
+    uint32_t CR1 = 0;
+    uint32_t DR = 0;
+};
+
+struct SAI_InitTypeDef {
+    uint32_t AudioFrequency = SAI_AUDIO_FREQUENCY_48K;
+};
+
+struct SAI_HandleTypeDef {
+    SAI_Block_TypeDef* Instance = nullptr;
+    SAI_InitTypeDef Init{};
+    DMA_HandleTypeDef* hdmatx = nullptr;
+    DMA_HandleTypeDef* hdmarx = nullptr;
+};
+
+// ---- PSSI ----
+#define HAL_PSSI_8BITS                  0U
+#define HAL_PSSI_8LINES                 0U
+#define HAL_PSSI_DE_RDY_DISABLE         0U
+#define HAL_PSSI_RDY_ENABLE             1U
+#define HAL_PSSI_DE_ENABLE              2U
+#define HAL_PSSI_DE_RDY_ALT_ENABLE      3U
+#define HAL_PSSI_FALLING_EDGE           0U
+#define HAL_PSSI_RISING_EDGE            1U
+#define HAL_PSSI_DEPOL_ACTIVE_LOW       0U
+#define HAL_PSSI_DEPOL_ACTIVE_HIGH      1U
+#define HAL_PSSI_RDYPOL_ACTIVE_LOW      0U
+#define HAL_PSSI_RDYPOL_ACTIVE_HIGH     1U
+
+struct PSSI_TypeDef {
+    uint32_t CR = 0;
+    uint32_t DR = 0;
+};
+
+struct PSSI_InitTypeDef {
+    uint32_t DataWidth = HAL_PSSI_8BITS;
+    uint32_t BusWidth = HAL_PSSI_8LINES;
+    uint32_t ControlSignal = HAL_PSSI_DE_RDY_ALT_ENABLE;
+    uint32_t ClockPolarity = HAL_PSSI_FALLING_EDGE;
+    uint32_t DataEnablePolarity = HAL_PSSI_DEPOL_ACTIVE_LOW;
+    uint32_t ReadyPolarity = HAL_PSSI_RDYPOL_ACTIVE_LOW;
+};
+
+struct PSSI_HandleTypeDef {
+    PSSI_TypeDef* Instance = nullptr;
+    PSSI_InitTypeDef Init{};
+    DMA_HandleTypeDef* hdmatx = nullptr;
+    DMA_HandleTypeDef* hdmarx = nullptr;
 };
 
 // ---- DAC ----
@@ -394,6 +666,7 @@ struct DMA_QListTypeDef {
 };
 
 struct DMA_HandleTypeDef {
+    DMA_InitTypeDef Init{};
     void* Parent = nullptr;
     DMA_QListTypeDef* linked_queue = nullptr;
 };
@@ -401,10 +674,16 @@ struct DMA_HandleTypeDef {
 inline constexpr uint32_t DMA_GPDMA_LINEAR_NODE = 1U;
 inline constexpr uint32_t GPDMA1_REQUEST_DAC1_CH1 = 1U;
 inline constexpr uint32_t GPDMA1_REQUEST_DAC1_CH2 = 2U;
+inline constexpr uint32_t GPDMA1_REQUEST_SAI1_A = 36U;
 inline constexpr uint32_t DMA_BREQ_SINGLE_BURST = 0U;
+inline constexpr uint32_t DMA_PERIPH_TO_MEMORY = 0U;
 inline constexpr uint32_t DMA_MEMORY_TO_PERIPH = 1U;
+inline constexpr uint32_t DMA_SINC_FIXED = 0U;
 inline constexpr uint32_t DMA_SINC_INCREMENTED = 1U;
 inline constexpr uint32_t DMA_DINC_FIXED = 0U;
+inline constexpr uint32_t DMA_DINC_INCREMENTED = 1U;
+inline constexpr uint32_t DMA_SRC_DATAWIDTH_BYTE = 0U;
+inline constexpr uint32_t DMA_DEST_DATAWIDTH_BYTE = 0U;
 inline constexpr uint32_t DMA_SRC_DATAWIDTH_HALFWORD = 1U;
 inline constexpr uint32_t DMA_DEST_DATAWIDTH_HALFWORD = 1U;
 inline constexpr uint32_t DMA_SRC_DATAWIDTH_WORD = 2U;
@@ -443,7 +722,13 @@ extern TIM_TypeDef* TIM16;
 extern DAC_TypeDef* DAC1;
 extern USART_TypeDef* LPUART1;
 extern USART_TypeDef* USART1;
+extern SPI_TypeDef* SPI2;
 extern SPI_TypeDef* SPI3;
+extern I2C_TypeDef* I2C2;
+extern I2C_TypeDef* I2C4;
+extern FDCAN_GlobalTypeDef* FDCAN1;
+extern SAI_Block_TypeDef* SAI1_Block_A;
+extern PSSI_TypeDef* PSSI;
 
 // ---- TIM macros ----
 #define __HAL_TIM_GET_COUNTER(htim) ((htim)->Instance->CNT)
@@ -521,19 +806,93 @@ extern "C" {
     HAL_StatusTypeDef HAL_CORDIC_Configure(CORDIC_HandleTypeDef* hcordic, const CORDIC_ConfigTypeDef* sConfig);
     HAL_StatusTypeDef HAL_CORDIC_Calculate(CORDIC_HandleTypeDef* hcordic, const int32_t* pInBuff, int32_t* pOutBuff, uint32_t NbCalc, uint32_t Timeout);
 
+    HAL_StatusTypeDef HAL_DMA_Init(DMA_HandleTypeDef* hdma);
     HAL_StatusTypeDef HAL_DMAEx_List_BuildNode(const DMA_NodeConfTypeDef* pNodeConfig, DMA_NodeTypeDef* pNode);
     HAL_StatusTypeDef HAL_DMAEx_List_InsertNode_Tail(DMA_QListTypeDef* pQList, DMA_NodeTypeDef* pNewNode);
     HAL_StatusTypeDef HAL_DMAEx_List_SetCircularMode(DMA_QListTypeDef* pQList);
     HAL_StatusTypeDef HAL_DMAEx_List_LinkQ(DMA_HandleTypeDef* hdma, DMA_QListTypeDef* pQList);
 
+    HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef* huart);
     HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef* huart, const uint8_t* pData, uint16_t Size, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef* huart, const uint8_t* pData, uint16_t Size);
     HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef* huart, uint8_t* pData, uint16_t Size);
+    HAL_StatusTypeDef HAL_UARTEx_ReceiveToIdle_DMA(UART_HandleTypeDef* huart, uint8_t* pData, uint16_t Size);
+    HAL_StatusTypeDef HAL_UART_AbortTransmit(UART_HandleTypeDef* huart);
+    HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef* huart);
+    void HAL_UART_TxCpltCallback(UART_HandleTypeDef* huart);
     void HAL_UART_RxCpltCallback(UART_HandleTypeDef* huart);
     void HAL_UART_ErrorCallback(UART_HandleTypeDef* huart);
+    void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef* huart, uint16_t Size);
 
+    HAL_StatusTypeDef HAL_SPI_Init(SPI_HandleTypeDef* hspi);
+    HAL_StatusTypeDef HAL_SPI_Abort(SPI_HandleTypeDef* hspi);
+    HAL_StatusTypeDef HAL_SPI_Transmit(SPI_HandleTypeDef* hspi, const uint8_t* pData, uint16_t Size, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_SPI_Receive(SPI_HandleTypeDef* hspi, uint8_t* pData, uint16_t Size, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_SPI_TransmitReceive(SPI_HandleTypeDef* hspi, const uint8_t* pTxData, uint8_t* pRxData, uint16_t Size, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_SPI_Transmit_DMA(SPI_HandleTypeDef* hspi, const uint8_t* pData, uint16_t Size);
+    HAL_StatusTypeDef HAL_SPI_Receive_DMA(SPI_HandleTypeDef* hspi, uint8_t* pData, uint16_t Size);
     HAL_StatusTypeDef HAL_SPI_TransmitReceive_DMA(SPI_HandleTypeDef* hspi, const uint8_t* pTxData, uint8_t* pRxData, uint16_t Size);
+    void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef* hspi);
+    void HAL_SPI_RxCpltCallback(SPI_HandleTypeDef* hspi);
     void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef* hspi);
     void HAL_SPI_ErrorCallback(SPI_HandleTypeDef* hspi);
+
+    HAL_StatusTypeDef HAL_I2C_Init(I2C_HandleTypeDef* hi2c);
+    HAL_StatusTypeDef HAL_I2C_DeInit(I2C_HandleTypeDef* hi2c);
+    HAL_StatusTypeDef HAL_I2CEx_ConfigAnalogFilter(I2C_HandleTypeDef* hi2c, uint32_t AnalogFilter);
+    HAL_StatusTypeDef HAL_I2CEx_ConfigDigitalFilter(I2C_HandleTypeDef* hi2c, uint32_t DigitalFilter);
+    HAL_StatusTypeDef HAL_I2C_IsDeviceReady(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint32_t Trials, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_I2C_Master_Transmit(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint8_t* pData, uint16_t Size, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_I2C_Master_Receive(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint8_t* pData, uint16_t Size, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t* pData, uint16_t Size, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t* pData, uint16_t Size, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_I2C_Master_Transmit_DMA(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint8_t* pData, uint16_t Size);
+    HAL_StatusTypeDef HAL_I2C_Master_Receive_DMA(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint8_t* pData, uint16_t Size);
+    HAL_StatusTypeDef HAL_I2C_Mem_Write_DMA(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t* pData, uint16_t Size);
+    HAL_StatusTypeDef HAL_I2C_Mem_Read_DMA(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t* pData, uint16_t Size);
+    HAL_StatusTypeDef HAL_I2C_Master_Abort_IT(I2C_HandleTypeDef* hi2c, uint16_t DevAddress);
+    void HAL_I2C_MasterTxCpltCallback(I2C_HandleTypeDef* hi2c);
+    void HAL_I2C_MasterRxCpltCallback(I2C_HandleTypeDef* hi2c);
+    void HAL_I2C_MemTxCpltCallback(I2C_HandleTypeDef* hi2c);
+    void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef* hi2c);
+    void HAL_I2C_ErrorCallback(I2C_HandleTypeDef* hi2c);
+
+    HAL_StatusTypeDef HAL_FDCAN_Init(FDCAN_HandleTypeDef* hfdcan);
+    HAL_StatusTypeDef HAL_FDCAN_ConfigFilter(FDCAN_HandleTypeDef* hfdcan, const FDCAN_FilterTypeDef* sFilterConfig);
+    HAL_StatusTypeDef HAL_FDCAN_ConfigGlobalFilter(FDCAN_HandleTypeDef* hfdcan, uint32_t NonMatchingStd, uint32_t NonMatchingExt, uint32_t RejectRemoteStd, uint32_t RejectRemoteExt);
+    HAL_StatusTypeDef HAL_FDCAN_ActivateNotification(FDCAN_HandleTypeDef* hfdcan, uint32_t ActiveITs, uint32_t BufferIndexes);
+    HAL_StatusTypeDef HAL_FDCAN_Start(FDCAN_HandleTypeDef* hfdcan);
+    HAL_StatusTypeDef HAL_FDCAN_Stop(FDCAN_HandleTypeDef* hfdcan);
+    HAL_StatusTypeDef HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef* hfdcan, const FDCAN_TxHeaderTypeDef* pTxHeader, const uint8_t* pTxData);
+    HAL_StatusTypeDef HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef* hfdcan, uint32_t RxLocation, FDCAN_RxHeaderTypeDef* pRxHeader, uint8_t* pRxData);
+    uint32_t HAL_FDCAN_GetRxFifoFillLevel(const FDCAN_HandleTypeDef* hfdcan, uint32_t RxFifo);
+    uint32_t HAL_FDCAN_GetTxFifoFreeLevel(const FDCAN_HandleTypeDef* hfdcan);
+    HAL_StatusTypeDef HAL_FDCAN_GetProtocolStatus(const FDCAN_HandleTypeDef* hfdcan, FDCAN_ProtocolStatusTypeDef* ProtocolStatus);
+    HAL_StatusTypeDef HAL_FDCAN_GetErrorCounters(const FDCAN_HandleTypeDef* hfdcan, FDCAN_ErrorCountersTypeDef* ErrorCounters);
+    void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef* hfdcan, uint32_t RxFifo0ITs);
+    void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef* hfdcan, uint32_t RxFifo1ITs);
+    void HAL_FDCAN_TxFifoEmptyCallback(FDCAN_HandleTypeDef* hfdcan);
+    void HAL_FDCAN_TxBufferCompleteCallback(FDCAN_HandleTypeDef* hfdcan, uint32_t BufferIndexes);
+
+    HAL_StatusTypeDef HAL_SAI_Init(SAI_HandleTypeDef* hsai);
+    HAL_StatusTypeDef HAL_SAI_Receive(SAI_HandleTypeDef* hsai, uint8_t* pData, uint16_t Size, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_SAI_Receive_DMA(SAI_HandleTypeDef* hsai, uint8_t* pData, uint16_t Size);
+    HAL_StatusTypeDef HAL_SAI_DMAStop(SAI_HandleTypeDef* hsai);
+    HAL_StatusTypeDef HAL_SAI_DMAPause(SAI_HandleTypeDef* hsai);
+    HAL_StatusTypeDef HAL_SAI_DMAResume(SAI_HandleTypeDef* hsai);
+    void HAL_SAI_RxHalfCpltCallback(SAI_HandleTypeDef* hsai);
+    void HAL_SAI_RxCpltCallback(SAI_HandleTypeDef* hsai);
+    void HAL_SAI_ErrorCallback(SAI_HandleTypeDef* hsai);
+
+    HAL_StatusTypeDef HAL_PSSI_Init(PSSI_HandleTypeDef* hpssi);
+    HAL_StatusTypeDef HAL_PSSI_Receive(PSSI_HandleTypeDef* hpssi, uint8_t* pData, uint32_t Size, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_PSSI_Transmit(PSSI_HandleTypeDef* hpssi, uint8_t* pData, uint32_t Size, uint32_t Timeout);
+    HAL_StatusTypeDef HAL_PSSI_Receive_DMA(PSSI_HandleTypeDef* hpssi, uint32_t* pData, uint32_t Size);
+    HAL_StatusTypeDef HAL_PSSI_Transmit_DMA(PSSI_HandleTypeDef* hpssi, uint32_t* pData, uint32_t Size);
+    HAL_StatusTypeDef HAL_PSSI_Abort_DMA(PSSI_HandleTypeDef* hpssi);
+    void HAL_PSSI_TxCpltCallback(PSSI_HandleTypeDef* hpssi);
+    void HAL_PSSI_RxCpltCallback(PSSI_HandleTypeDef* hpssi);
+    void HAL_PSSI_ErrorCallback(PSSI_HandleTypeDef* hpssi);
 
     void fake_tim_set_compare(TIM_HandleTypeDef* htim, uint32_t ch, uint32_t val);
     void fake_rcc_tim_clk_enable(uint32_t tim_num);

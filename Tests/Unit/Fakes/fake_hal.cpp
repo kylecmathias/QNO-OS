@@ -5,8 +5,12 @@
 #include "adc.h"
 #include "cordic.h"
 #include "dac.h"
+#include "fdcan.h"
 #include "gpdma.h"
+#include "i2c.h"
+#include "pssi.h"
 #include "rtc.h"
+#include "sai.h"
 #include "spi.h"
 #include "tim.h"
 #include "usart.h"
@@ -37,7 +41,13 @@ TIM_TypeDef* TIM16 = &fake_hw.tim16;
 DAC_TypeDef* DAC1 = &fake_hw.dac1;
 USART_TypeDef* LPUART1 = &fake_hw.lpuart1;
 USART_TypeDef* USART1 = &fake_hw.usart1;
+SPI_TypeDef* SPI2 = &fake_hw.spi2;
 SPI_TypeDef* SPI3 = &fake_hw.spi3;
+I2C_TypeDef* I2C2 = &fake_hw.i2c2;
+I2C_TypeDef* I2C4 = &fake_hw.i2c4;
+FDCAN_GlobalTypeDef* FDCAN1 = &fake_hw.fdcan1;
+SAI_Block_TypeDef* SAI1_Block_A = &fake_hw.sai1_a;
+PSSI_TypeDef* PSSI = &fake_hw.pssi;
 
 TIM_HandleTypeDef htim2{ TIM2, {} };
 TIM_HandleTypeDef htim5{ TIM5, {} };
@@ -50,9 +60,25 @@ DAC_HandleTypeDef hdac1{ DAC1, nullptr, nullptr };
 CORDIC_HandleTypeDef hcordic{ nullptr };
 DMA_HandleTypeDef handle_GPDMA1_Channel4{};
 DMA_HandleTypeDef handle_GPDMA1_Channel5{};
+DMA_HandleTypeDef handle_GPDMA1_Channel6{};
+DMA_HandleTypeDef handle_GPDMA1_Channel7{};
+DMA_HandleTypeDef handle_GPDMA1_Channel8{};
+DMA_HandleTypeDef handle_GPDMA1_Channel9{};
+DMA_HandleTypeDef handle_GPDMA1_Channel10{};
+DMA_HandleTypeDef handle_GPDMA1_Channel11{};
+DMA_HandleTypeDef handle_GPDMA1_Channel12{};
+DMA_HandleTypeDef handle_GPDMA1_Channel13{};
+DMA_HandleTypeDef handle_GPDMA1_Channel14{};
+DMA_HandleTypeDef handle_GPDMA1_Channel15{};
 UART_HandleTypeDef hlpuart1{ LPUART1 };
-UART_HandleTypeDef huart1{ USART1 };
-SPI_HandleTypeDef hspi3{ SPI3 };
+UART_HandleTypeDef huart1{ USART1, {}, &handle_GPDMA1_Channel9, &handle_GPDMA1_Channel8 };
+SPI_HandleTypeDef hspi2{ SPI2, {}, &handle_GPDMA1_Channel7, &handle_GPDMA1_Channel6 };
+SPI_HandleTypeDef hspi3{ SPI3, {}, nullptr, nullptr };
+I2C_HandleTypeDef hi2c2{ I2C2, {}, &handle_GPDMA1_Channel11, &handle_GPDMA1_Channel10 };
+I2C_HandleTypeDef hi2c4{ I2C4, {}, &handle_GPDMA1_Channel13, &handle_GPDMA1_Channel12 };
+FDCAN_HandleTypeDef hfdcan1{ FDCAN1, {} };
+SAI_HandleTypeDef hsai_BlockA1{ SAI1_Block_A, {}, nullptr, nullptr };
+PSSI_HandleTypeDef hpssi{ PSSI, {}, nullptr, &handle_GPDMA1_Channel15 };
 
 void FakeHW::reset() {
     *this = FakeHW{};
@@ -64,9 +90,25 @@ void FakeHW::reset() {
     hdac1 = { DAC1, nullptr, nullptr };
     handle_GPDMA1_Channel4 = {};
     handle_GPDMA1_Channel5 = {};
+    handle_GPDMA1_Channel6 = {};
+    handle_GPDMA1_Channel7 = {};
+    handle_GPDMA1_Channel8 = {};
+    handle_GPDMA1_Channel9 = {};
+    handle_GPDMA1_Channel10 = {};
+    handle_GPDMA1_Channel11 = {};
+    handle_GPDMA1_Channel12 = {};
+    handle_GPDMA1_Channel13 = {};
+    handle_GPDMA1_Channel14 = {};
+    handle_GPDMA1_Channel15 = {};
     hlpuart1 = { LPUART1 };
-    huart1 = { USART1 };
-    hspi3 = { SPI3 };
+    huart1 = { USART1, {}, &handle_GPDMA1_Channel9, &handle_GPDMA1_Channel8 };
+    hspi2 = { SPI2, {}, &handle_GPDMA1_Channel7, &handle_GPDMA1_Channel6 };
+    hspi3 = { SPI3, {}, nullptr, nullptr };
+    hi2c2 = { I2C2, {}, &handle_GPDMA1_Channel11, &handle_GPDMA1_Channel10 };
+    hi2c4 = { I2C4, {}, &handle_GPDMA1_Channel13, &handle_GPDMA1_Channel12 };
+    hfdcan1 = { FDCAN1, {} };
+    hsai_BlockA1 = { SAI1_Block_A, {}, nullptr, nullptr };
+    hpssi = { PSSI, {}, nullptr, &handle_GPDMA1_Channel15 };
 }
 
 void FakeHW::feedLpuartRx(std::span<const uint8_t> bytes) {
@@ -102,6 +144,160 @@ std::vector<uint8_t> FakeHW::clockSpi3(std::span<const uint8_t> mosi_slot) {
     HAL_SPI_TxRxCpltCallback(&hspi3);
     ipsr = saved_ipsr;
     return miso;
+}
+
+void FakeHW::completeSpi2Dma(bool ok) {
+    if (!spi2_dma_pending) return;
+    const uint8_t op = spi2_dma_op;
+    spi2_dma_pending = false;
+    spi2_dma_op = 0U;
+
+    const uint32_t saved_ipsr = ipsr;
+    ipsr = 36U; // Simulate GPDMA1/SPI2 IRQ context
+    if (!ok) {
+        HAL_SPI_ErrorCallback(&hspi2);
+    } else if (op == 1U) {
+        HAL_SPI_TxCpltCallback(&hspi2);
+    } else if (op == 2U) {
+        HAL_SPI_RxCpltCallback(&hspi2);
+    } else {
+        HAL_SPI_TxRxCpltCallback(&hspi2);
+    }
+    ipsr = saved_ipsr;
+}
+
+void FakeHW::completeI2cDma(int bus_idx, bool ok) {
+    if (bus_idx < 0 || bus_idx > 1) return;
+    auto& bus = i2c_bus[bus_idx];
+    if (!bus.dma_pending) return;
+    const uint8_t op = bus.dma_op;
+    bus.dma_pending = false;
+    bus.dma_op = 0U;
+
+    I2C_HandleTypeDef* hi2c = (bus_idx == 0) ? &hi2c2 : &hi2c4;
+    const uint32_t saved_ipsr = ipsr;
+    ipsr = 37U; // Simulate I2C/GPDMA1 IRQ context
+    if (!ok) {
+        HAL_I2C_ErrorCallback(hi2c);
+    } else if (op == 1U) {
+        HAL_I2C_MasterTxCpltCallback(hi2c);
+    } else if (op == 2U) {
+        HAL_I2C_MasterRxCpltCallback(hi2c);
+    } else if (op == 3U) {
+        HAL_I2C_MemTxCpltCallback(hi2c);
+    } else {
+        HAL_I2C_MemRxCpltCallback(hi2c);
+    }
+    ipsr = saved_ipsr;
+}
+
+void FakeHW::feedUsart1Rx(std::span<const uint8_t> bytes, bool idle) {
+    if (!usart1_rx_armed || usart1_rx_buf == nullptr || usart1_rx_cap == 0U) return;
+    const uint32_t saved_ipsr = ipsr;
+    ipsr = 38U; // Simulate USART1/GPDMA1 IRQ context
+    size_t offset = 0U;
+    while (offset < bytes.size()) {
+        if (!usart1_rx_armed) break;
+        const size_t chunk = (bytes.size() - offset > usart1_rx_cap) ? usart1_rx_cap : (bytes.size() - offset);
+        for (size_t i = 0U; i < chunk; ++i) {
+            usart1_rx_buf[i] = bytes[offset + i];
+        }
+        offset += chunk;
+        const bool is_last = (offset == bytes.size());
+        if (chunk == usart1_rx_cap) {
+            huart1.RxEventType = HAL_UART_RXEVENT_TC;
+            usart1_rx_armed = false;
+        } else {
+            huart1.RxEventType = (idle && is_last) ? HAL_UART_RXEVENT_IDLE : HAL_UART_RXEVENT_HT;
+            if (huart1.RxEventType == HAL_UART_RXEVENT_IDLE) usart1_rx_armed = false;
+        }
+        HAL_UARTEx_RxEventCallback(&huart1, static_cast<uint16_t>(chunk));
+    }
+    ipsr = saved_ipsr;
+}
+
+void FakeHW::completeUsart1TxDma(bool ok) {
+    if (!usart1_tx_dma_pending) return;
+    usart1_tx_dma_pending = false;
+    const uint32_t saved_ipsr = ipsr;
+    ipsr = 39U;
+    if (ok) {
+        HAL_UART_TxCpltCallback(&huart1);
+    } else {
+        HAL_UART_ErrorCallback(&huart1);
+    }
+    ipsr = saved_ipsr;
+}
+
+void FakeHW::injectCanRx(uint32_t fifo, const FDCAN_RxHeaderTypeDef& hdr, std::span<const uint8_t> data) {
+    const size_t idx = (fifo == FDCAN_RX_FIFO1) ? 1U : 0U;
+    FakeCanMsg msg{};
+    msg.hdr = hdr;
+    const size_t n = (data.size() > 64U) ? 64U : data.size();
+    for (size_t i = 0U; i < n; ++i) msg.data[i] = data[i];
+    fdcan_rx_fifo[idx].push_back(msg);
+
+    const uint32_t saved_ipsr = ipsr;
+    ipsr = 40U;
+    if (idx == 0U) {
+        HAL_FDCAN_RxFifo0Callback(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
+    } else {
+        HAL_FDCAN_RxFifo1Callback(&hfdcan1, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
+    }
+    ipsr = saved_ipsr;
+}
+
+void FakeHW::notifyCanTxEmpty() {
+    fdcan_tx_free = 3U;
+    const uint32_t saved_ipsr = ipsr;
+    ipsr = 41U;
+    HAL_FDCAN_TxFifoEmptyCallback(&hfdcan1);
+    ipsr = saved_ipsr;
+}
+
+void FakeHW::triggerSaiHalf(std::span<const uint8_t> samples) {
+    if (!sai_dma_running || sai_dma_buf == nullptr || sai_dma_size < 2U) return;
+    const size_t half = sai_dma_size / 2U;
+    const size_t n = (samples.size() < half) ? samples.size() : half;
+    for (size_t i = 0U; i < n; ++i) sai_dma_buf[i] = samples[i];
+    const uint32_t saved_ipsr = ipsr;
+    ipsr = 42U;
+    HAL_SAI_RxHalfCpltCallback(&hsai_BlockA1);
+    ipsr = saved_ipsr;
+}
+
+void FakeHW::triggerSaiFull(std::span<const uint8_t> samples) {
+    if (!sai_dma_running || sai_dma_buf == nullptr || sai_dma_size < 2U) return;
+    const size_t half = sai_dma_size / 2U;
+    const size_t n = (samples.size() < half) ? samples.size() : half;
+    for (size_t i = 0U; i < n; ++i) sai_dma_buf[half + i] = samples[i];
+    const uint32_t saved_ipsr = ipsr;
+    ipsr = 42U;
+    HAL_SAI_RxCpltCallback(&hsai_BlockA1);
+    ipsr = saved_ipsr;
+}
+
+void FakeHW::triggerSaiError() {
+    const uint32_t saved_ipsr = ipsr;
+    ipsr = 42U;
+    HAL_SAI_ErrorCallback(&hsai_BlockA1);
+    ipsr = saved_ipsr;
+}
+
+void FakeHW::completePssiDma(bool ok) {
+    if (!pssi_dma_pending) return;
+    const bool is_tx = pssi_dma_is_tx;
+    pssi_dma_pending = false;
+    const uint32_t saved_ipsr = ipsr;
+    ipsr = 43U;
+    if (!ok) {
+        HAL_PSSI_ErrorCallback(&hpssi);
+    } else if (is_tx) {
+        HAL_PSSI_TxCpltCallback(&hpssi);
+    } else {
+        HAL_PSSI_RxCpltCallback(&hpssi);
+    }
+    ipsr = saved_ipsr;
 }
 
 // ---- Fake Logging & Panic ----
@@ -483,6 +679,12 @@ extern "C" {
         return HAL_OK;
     }
 
+    HAL_StatusTypeDef HAL_DMA_Init(DMA_HandleTypeDef* hdma) {
+        if (!hdma) return HAL_ERROR;
+        if (hdma == &handle_GPDMA1_Channel15) ++fake_hw.pssi_dma_reinit_calls;
+        return HAL_OK;
+    }
+
     HAL_StatusTypeDef HAL_DMAEx_List_BuildNode(const DMA_NodeConfTypeDef* pNodeConfig, DMA_NodeTypeDef* pNode) {
         if (!pNodeConfig || !pNode) return HAL_ERROR;
         pNode->cfg = *pNodeConfig;
@@ -508,6 +710,12 @@ extern "C" {
     }
 
     // ---- Fake UART / LPUART ----
+    HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef* huart) {
+        if (!huart) return HAL_ERROR;
+        if (huart->Instance == USART1) ++fake_hw.usart1_init_calls;
+        return HAL_OK;
+    }
+
     HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef* huart, const uint8_t* pData, uint16_t Size, uint32_t) {
         if (!huart || !pData) return HAL_ERROR;
         if (huart->Instance == LPUART1) {
@@ -516,6 +724,22 @@ extern "C" {
             if (fake_hw.on_lpuart_tx) {
                 fake_hw.on_lpuart_tx(std::span<const uint8_t>(pData, Size));
             }
+        } else if (huart->Instance == USART1) {
+            ++fake_hw.usart1_poll_tx_calls;
+            if (fake_hw.usart1_tx_status != HAL_OK) return fake_hw.usart1_tx_status;
+            fake_hw.usart1_tx_log.insert(fake_hw.usart1_tx_log.end(), pData, pData + Size);
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef* huart, const uint8_t* pData, uint16_t Size) {
+        if (!huart || !pData || Size == 0U) return HAL_ERROR;
+        if (huart->Instance == USART1) {
+            ++fake_hw.usart1_dma_tx_calls;
+            if (fake_hw.usart1_tx_status != HAL_OK) return fake_hw.usart1_tx_status;
+            fake_hw.usart1_tx_log.insert(fake_hw.usart1_tx_log.end(), pData, pData + Size);
+            fake_hw.usart1_tx_dma_pending = true;
+            if (fake_hw.usart1_tx_dma_auto_complete) fake_hw.completeUsart1TxDma(true);
         }
         return HAL_OK;
     }
@@ -525,16 +749,185 @@ extern "C" {
         if (huart->Instance == LPUART1) {
             fake_hw.lpuart_rx_dst = pData;
             fake_hw.lpuart_rx_armed = true;
+        } else if (huart->Instance == USART1) {
+            fake_hw.usart1_rx_buf = pData;
+            fake_hw.usart1_rx_cap = Size;
+            fake_hw.usart1_rx_armed = true;
         }
         return HAL_OK;
     }
 
-    __attribute__((weak)) void HAL_UART_RxCpltCallback(UART_HandleTypeDef*) {}
-    __attribute__((weak)) void HAL_UART_ErrorCallback(UART_HandleTypeDef*) {}
+    HAL_StatusTypeDef HAL_UARTEx_ReceiveToIdle_DMA(UART_HandleTypeDef* huart, uint8_t* pData, uint16_t Size) {
+        if (!huart || !pData || Size == 0U) return HAL_ERROR;
+        if (huart->Instance == USART1) {
+            fake_hw.usart1_rx_buf = pData;
+            fake_hw.usart1_rx_cap = Size;
+            fake_hw.usart1_rx_armed = true;
+        }
+        return HAL_OK;
+    }
 
-    // ---- Fake SPI3 DMA ----
+    HAL_StatusTypeDef HAL_UART_AbortTransmit(UART_HandleTypeDef* huart) {
+        if (!huart) return HAL_ERROR;
+        if (huart->Instance == USART1) {
+            ++fake_hw.usart1_abort_tx_calls;
+            fake_hw.usart1_tx_dma_pending = false;
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef* huart) {
+        if (!huart) return HAL_ERROR;
+        if (huart->Instance == USART1) {
+            fake_hw.usart1_rx_armed = false;
+        }
+        return HAL_OK;
+    }
+
+    __attribute__((weak)) void qno_usart1_rx_cplt_isr() {}
+    __attribute__((weak)) void qno_usart1_error_isr() {}
+    __attribute__((weak)) void HAL_UART_TxCpltCallback(UART_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_UART_RxCpltCallback(UART_HandleTypeDef* huart) {
+        if (huart && huart->Instance == USART1) qno_usart1_rx_cplt_isr();
+    }
+    __attribute__((weak)) void HAL_UART_ErrorCallback(UART_HandleTypeDef* huart) {
+        if (huart && huart->Instance == USART1) qno_usart1_error_isr();
+    }
+    __attribute__((weak)) void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef*, uint16_t) {}
+
+    // ---- Fake SPI2 Blocking & DMA Master ----
+    HAL_StatusTypeDef HAL_SPI_Init(SPI_HandleTypeDef* hspi) {
+        if (!hspi) return HAL_ERROR;
+        if (hspi->Instance == SPI2) {
+            ++fake_hw.spi2_init_calls;
+            return fake_hw.spi2_init_status;
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_SPI_Abort(SPI_HandleTypeDef* hspi) {
+        if (!hspi) return HAL_ERROR;
+        if (hspi->Instance == SPI2) {
+            ++fake_hw.spi2_abort_calls;
+            fake_hw.spi2_dma_pending = false;
+            fake_hw.spi2_dma_op = 0U;
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_SPI_Transmit(SPI_HandleTypeDef* hspi, const uint8_t* pData, uint16_t Size, uint32_t) {
+        if (!hspi || !pData || Size == 0U) return HAL_ERROR;
+        if (hspi->Instance == SPI2) {
+            if (fake_hw.spi2_fail_after >= 0 && fake_hw.spi2_xfer_calls >= fake_hw.spi2_fail_after) return HAL_ERROR;
+            ++fake_hw.spi2_xfer_calls;
+            if (fake_hw.spi2_xfer_status != HAL_OK) return fake_hw.spi2_xfer_status;
+            fake_hw.spi2_tx_log.insert(fake_hw.spi2_tx_log.end(), pData, pData + Size);
+            if (fake_hw.on_spi2_xfer) {
+                fake_hw.on_spi2_xfer(std::span<const uint8_t>(pData, Size), std::span<uint8_t>{});
+            }
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_SPI_Receive(SPI_HandleTypeDef* hspi, uint8_t* pData, uint16_t Size, uint32_t) {
+        if (!hspi || !pData || Size == 0U) return HAL_ERROR;
+        if (hspi->Instance == SPI2) {
+            if (fake_hw.spi2_fail_after >= 0 && fake_hw.spi2_xfer_calls >= fake_hw.spi2_fail_after) return HAL_ERROR;
+            ++fake_hw.spi2_xfer_calls;
+            if (fake_hw.spi2_xfer_status != HAL_OK) return fake_hw.spi2_xfer_status;
+            for (uint16_t i = 0U; i < Size; ++i) {
+                pData[i] = (fake_hw.spi2_rx_pos < fake_hw.spi2_rx_queue.size())
+                    ? fake_hw.spi2_rx_queue[fake_hw.spi2_rx_pos++]
+                    : 0x00U;
+            }
+            if (fake_hw.on_spi2_xfer) {
+                fake_hw.on_spi2_xfer(std::span<const uint8_t>{}, std::span<uint8_t>(pData, Size));
+            }
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_SPI_TransmitReceive(SPI_HandleTypeDef* hspi, const uint8_t* pTxData, uint8_t* pRxData, uint16_t Size, uint32_t) {
+        if (!hspi || !pTxData || !pRxData || Size == 0U) return HAL_ERROR;
+        if (hspi->Instance == SPI2) {
+            if (fake_hw.spi2_fail_after >= 0 && fake_hw.spi2_xfer_calls >= fake_hw.spi2_fail_after) return HAL_ERROR;
+            ++fake_hw.spi2_xfer_calls;
+            if (fake_hw.spi2_xfer_status != HAL_OK) return fake_hw.spi2_xfer_status;
+            fake_hw.spi2_tx_log.insert(fake_hw.spi2_tx_log.end(), pTxData, pTxData + Size);
+            for (uint16_t i = 0U; i < Size; ++i) {
+                pRxData[i] = (fake_hw.spi2_rx_pos < fake_hw.spi2_rx_queue.size())
+                    ? fake_hw.spi2_rx_queue[fake_hw.spi2_rx_pos++]
+                    : static_cast<uint8_t>(pTxData[i] ^ 0xFFU);
+            }
+            if (fake_hw.on_spi2_xfer) {
+                fake_hw.on_spi2_xfer(std::span<const uint8_t>(pTxData, Size), std::span<uint8_t>(pRxData, Size));
+            }
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_SPI_Transmit_DMA(SPI_HandleTypeDef* hspi, const uint8_t* pData, uint16_t Size) {
+        if (!hspi || !pData || Size == 0U) return HAL_ERROR;
+        if (hspi->Instance == SPI2) {
+            if (fake_hw.spi2_fail_after >= 0 && fake_hw.spi2_xfer_calls >= fake_hw.spi2_fail_after) return HAL_ERROR;
+            ++fake_hw.spi2_xfer_calls;
+            ++fake_hw.spi2_dma_calls;
+            if (fake_hw.spi2_xfer_status != HAL_OK) return fake_hw.spi2_xfer_status;
+            fake_hw.spi2_tx_log.insert(fake_hw.spi2_tx_log.end(), pData, pData + Size);
+            if (fake_hw.on_spi2_xfer) {
+                fake_hw.on_spi2_xfer(std::span<const uint8_t>(pData, Size), std::span<uint8_t>{});
+            }
+            fake_hw.spi2_dma_pending = true;
+            fake_hw.spi2_dma_op = 1U;
+            if (fake_hw.spi2_dma_auto_complete) fake_hw.completeSpi2Dma(true);
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_SPI_Receive_DMA(SPI_HandleTypeDef* hspi, uint8_t* pData, uint16_t Size) {
+        if (!hspi || !pData || Size == 0U) return HAL_ERROR;
+        if (hspi->Instance == SPI2) {
+            if (fake_hw.spi2_fail_after >= 0 && fake_hw.spi2_xfer_calls >= fake_hw.spi2_fail_after) return HAL_ERROR;
+            ++fake_hw.spi2_xfer_calls;
+            ++fake_hw.spi2_dma_calls;
+            if (fake_hw.spi2_xfer_status != HAL_OK) return fake_hw.spi2_xfer_status;
+            for (uint16_t i = 0U; i < Size; ++i) {
+                pData[i] = (fake_hw.spi2_rx_pos < fake_hw.spi2_rx_queue.size())
+                    ? fake_hw.spi2_rx_queue[fake_hw.spi2_rx_pos++]
+                    : 0x00U;
+            }
+            if (fake_hw.on_spi2_xfer) {
+                fake_hw.on_spi2_xfer(std::span<const uint8_t>{}, std::span<uint8_t>(pData, Size));
+            }
+            fake_hw.spi2_dma_pending = true;
+            fake_hw.spi2_dma_op = 2U;
+            if (fake_hw.spi2_dma_auto_complete) fake_hw.completeSpi2Dma(true);
+        }
+        return HAL_OK;
+    }
+
+    // ---- Fake SPI2 / SPI3 DMA ----
     HAL_StatusTypeDef HAL_SPI_TransmitReceive_DMA(SPI_HandleTypeDef* hspi, const uint8_t* pTxData, uint8_t* pRxData, uint16_t Size) {
         if (!hspi || !pTxData || !pRxData || Size == 0U) return HAL_ERROR;
+        if (hspi->Instance == SPI2) {
+            if (fake_hw.spi2_fail_after >= 0 && fake_hw.spi2_xfer_calls >= fake_hw.spi2_fail_after) return HAL_ERROR;
+            ++fake_hw.spi2_xfer_calls;
+            ++fake_hw.spi2_dma_calls;
+            if (fake_hw.spi2_xfer_status != HAL_OK) return fake_hw.spi2_xfer_status;
+            fake_hw.spi2_tx_log.insert(fake_hw.spi2_tx_log.end(), pTxData, pTxData + Size);
+            for (uint16_t i = 0U; i < Size; ++i) {
+                pRxData[i] = (fake_hw.spi2_rx_pos < fake_hw.spi2_rx_queue.size())
+                    ? fake_hw.spi2_rx_queue[fake_hw.spi2_rx_pos++]
+                    : static_cast<uint8_t>(pTxData[i] ^ 0xFFU);
+            }
+            if (fake_hw.on_spi2_xfer) {
+                fake_hw.on_spi2_xfer(std::span<const uint8_t>(pTxData, Size), std::span<uint8_t>(pRxData, Size));
+            }
+            fake_hw.spi2_dma_pending = true;
+            fake_hw.spi2_dma_op = 3U;
+            if (fake_hw.spi2_dma_auto_complete) fake_hw.completeSpi2Dma(true);
+            return HAL_OK;
+        }
         if (hspi->Instance == SPI3) {
             fake_hw.spi3_tx_src = pTxData;
             fake_hw.spi3_rx_dst = pRxData;
@@ -545,6 +938,401 @@ extern "C" {
         return HAL_OK;
     }
 
-    __attribute__((weak)) void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef*) {}
-    __attribute__((weak)) void HAL_SPI_ErrorCallback(SPI_HandleTypeDef*) {}
+    __attribute__((weak)) void qno_spi2_txrx_cplt_isr() {}
+    __attribute__((weak)) void qno_spi2_error_isr() {}
+    __attribute__((weak)) void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_SPI_RxCpltCallback(SPI_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef* hspi) {
+        if (hspi && hspi->Instance == SPI2) qno_spi2_txrx_cplt_isr();
+    }
+    __attribute__((weak)) void HAL_SPI_ErrorCallback(SPI_HandleTypeDef* hspi) {
+        if (hspi && hspi->Instance == SPI2) qno_spi2_error_isr();
+    }
+
+    // ---- Fake I2C2 / I2C4 ----
+    static int i2cBusIndex(const I2C_HandleTypeDef* hi2c) {
+        if (!hi2c) return -1;
+        if (hi2c->Instance == I2C2) return 0;
+        if (hi2c->Instance == I2C4) return 1;
+        return -1;
+    }
+
+    HAL_StatusTypeDef HAL_I2C_Init(I2C_HandleTypeDef* hi2c) {
+        const int idx = i2cBusIndex(hi2c);
+        if (idx < 0) return HAL_ERROR;
+        ++fake_hw.i2c_bus[idx].init_calls;
+        if (hi2c->Instance) hi2c->Instance->TIMINGR = hi2c->Init.Timing;
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_I2C_DeInit(I2C_HandleTypeDef* hi2c) {
+        const int idx = i2cBusIndex(hi2c);
+        if (idx < 0) return HAL_ERROR;
+        ++fake_hw.i2c_bus[idx].deinit_calls;
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_I2CEx_ConfigAnalogFilter(I2C_HandleTypeDef* hi2c, uint32_t) {
+        return (i2cBusIndex(hi2c) >= 0) ? HAL_OK : HAL_ERROR;
+    }
+
+    HAL_StatusTypeDef HAL_I2CEx_ConfigDigitalFilter(I2C_HandleTypeDef* hi2c, uint32_t) {
+        return (i2cBusIndex(hi2c) >= 0) ? HAL_OK : HAL_ERROR;
+    }
+
+    HAL_StatusTypeDef HAL_I2C_IsDeviceReady(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint32_t, uint32_t) {
+        const int idx = i2cBusIndex(hi2c);
+        if (idx < 0) return HAL_ERROR;
+        auto& bus = fake_hw.i2c_bus[idx];
+        bus.last_dev_addr = DevAddress;
+        const uint8_t addr7 = static_cast<uint8_t>((DevAddress >> 1U) & 0x7FU);
+        return bus.present[addr7] ? HAL_OK : HAL_ERROR;
+    }
+
+    HAL_StatusTypeDef HAL_I2C_Master_Transmit(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint8_t* pData, uint16_t Size, uint32_t) {
+        const int idx = i2cBusIndex(hi2c);
+        if (idx < 0 || !pData || Size == 0U) return HAL_ERROR;
+        auto& bus = fake_hw.i2c_bus[idx];
+        ++bus.poll_calls;
+        bus.last_dev_addr = DevAddress;
+        if (bus.xfer_status != HAL_OK) return bus.xfer_status;
+        bus.tx_log.insert(bus.tx_log.end(), pData, pData + Size);
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_I2C_Master_Receive(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint8_t* pData, uint16_t Size, uint32_t) {
+        const int idx = i2cBusIndex(hi2c);
+        if (idx < 0 || !pData || Size == 0U) return HAL_ERROR;
+        auto& bus = fake_hw.i2c_bus[idx];
+        ++bus.poll_calls;
+        bus.last_dev_addr = DevAddress;
+        if (bus.xfer_status != HAL_OK) return bus.xfer_status;
+        for (uint16_t i = 0U; i < Size; ++i) {
+            pData[i] = (bus.rx_pos < bus.rx_queue.size()) ? bus.rx_queue[bus.rx_pos++] : 0x00U;
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t* pData, uint16_t Size, uint32_t) {
+        const int idx = i2cBusIndex(hi2c);
+        if (idx < 0 || !pData || Size == 0U) return HAL_ERROR;
+        auto& bus = fake_hw.i2c_bus[idx];
+        ++bus.poll_calls;
+        bus.last_dev_addr = DevAddress;
+        bus.last_mem_addr = MemAddress;
+        bus.last_mem_size = MemAddSize;
+        if (bus.xfer_status != HAL_OK) return bus.xfer_status;
+        bus.tx_log.insert(bus.tx_log.end(), pData, pData + Size);
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t* pData, uint16_t Size, uint32_t) {
+        const int idx = i2cBusIndex(hi2c);
+        if (idx < 0 || !pData || Size == 0U) return HAL_ERROR;
+        auto& bus = fake_hw.i2c_bus[idx];
+        ++bus.poll_calls;
+        bus.last_dev_addr = DevAddress;
+        bus.last_mem_addr = MemAddress;
+        bus.last_mem_size = MemAddSize;
+        if (bus.xfer_status != HAL_OK) return bus.xfer_status;
+        for (uint16_t i = 0U; i < Size; ++i) {
+            pData[i] = (bus.rx_pos < bus.rx_queue.size()) ? bus.rx_queue[bus.rx_pos++] : 0x00U;
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_I2C_Master_Transmit_DMA(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint8_t* pData, uint16_t Size) {
+        const int idx = i2cBusIndex(hi2c);
+        if (idx < 0 || !pData || Size == 0U) return HAL_ERROR;
+        auto& bus = fake_hw.i2c_bus[idx];
+        ++bus.dma_calls;
+        bus.last_dev_addr = DevAddress;
+        if (bus.xfer_status != HAL_OK) return bus.xfer_status;
+        bus.tx_log.insert(bus.tx_log.end(), pData, pData + Size);
+        bus.dma_pending = true;
+        bus.dma_op = 1U;
+        if (bus.dma_auto_complete) fake_hw.completeI2cDma(idx, true);
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_I2C_Master_Receive_DMA(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint8_t* pData, uint16_t Size) {
+        const int idx = i2cBusIndex(hi2c);
+        if (idx < 0 || !pData || Size == 0U) return HAL_ERROR;
+        auto& bus = fake_hw.i2c_bus[idx];
+        ++bus.dma_calls;
+        bus.last_dev_addr = DevAddress;
+        if (bus.xfer_status != HAL_OK) return bus.xfer_status;
+        for (uint16_t i = 0U; i < Size; ++i) {
+            pData[i] = (bus.rx_pos < bus.rx_queue.size()) ? bus.rx_queue[bus.rx_pos++] : 0x00U;
+        }
+        bus.dma_pending = true;
+        bus.dma_op = 2U;
+        if (bus.dma_auto_complete) fake_hw.completeI2cDma(idx, true);
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_I2C_Mem_Write_DMA(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t* pData, uint16_t Size) {
+        const int idx = i2cBusIndex(hi2c);
+        if (idx < 0 || !pData || Size == 0U) return HAL_ERROR;
+        auto& bus = fake_hw.i2c_bus[idx];
+        ++bus.dma_calls;
+        bus.last_dev_addr = DevAddress;
+        bus.last_mem_addr = MemAddress;
+        bus.last_mem_size = MemAddSize;
+        if (bus.xfer_status != HAL_OK) return bus.xfer_status;
+        bus.tx_log.insert(bus.tx_log.end(), pData, pData + Size);
+        bus.dma_pending = true;
+        bus.dma_op = 3U;
+        if (bus.dma_auto_complete) fake_hw.completeI2cDma(idx, true);
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_I2C_Mem_Read_DMA(I2C_HandleTypeDef* hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t* pData, uint16_t Size) {
+        const int idx = i2cBusIndex(hi2c);
+        if (idx < 0 || !pData || Size == 0U) return HAL_ERROR;
+        auto& bus = fake_hw.i2c_bus[idx];
+        ++bus.dma_calls;
+        bus.last_dev_addr = DevAddress;
+        bus.last_mem_addr = MemAddress;
+        bus.last_mem_size = MemAddSize;
+        if (bus.xfer_status != HAL_OK) return bus.xfer_status;
+        for (uint16_t i = 0U; i < Size; ++i) {
+            pData[i] = (bus.rx_pos < bus.rx_queue.size()) ? bus.rx_queue[bus.rx_pos++] : 0x00U;
+        }
+        bus.dma_pending = true;
+        bus.dma_op = 4U;
+        if (bus.dma_auto_complete) fake_hw.completeI2cDma(idx, true);
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_I2C_Master_Abort_IT(I2C_HandleTypeDef* hi2c, uint16_t DevAddress) {
+        const int idx = i2cBusIndex(hi2c);
+        if (idx < 0) return HAL_ERROR;
+        auto& bus = fake_hw.i2c_bus[idx];
+        ++bus.abort_calls;
+        bus.last_dev_addr = DevAddress;
+        bus.dma_pending = false;
+        bus.dma_op = 0U;
+        return HAL_OK;
+    }
+
+    __attribute__((weak)) void HAL_I2C_MasterTxCpltCallback(I2C_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_I2C_MasterRxCpltCallback(I2C_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_I2C_MemTxCpltCallback(I2C_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_I2C_ErrorCallback(I2C_HandleTypeDef*) {}
+
+    // ---- Fake FDCAN1 ----
+    HAL_StatusTypeDef HAL_FDCAN_Init(FDCAN_HandleTypeDef* hfdcan) {
+        if (!hfdcan) return HAL_ERROR;
+        ++fake_hw.fdcan_init_calls;
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_FDCAN_ConfigFilter(FDCAN_HandleTypeDef* hfdcan, const FDCAN_FilterTypeDef* sFilterConfig) {
+        if (!hfdcan || !sFilterConfig) return HAL_ERROR;
+        fake_hw.fdcan_filters.push_back(*sFilterConfig);
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_FDCAN_ConfigGlobalFilter(FDCAN_HandleTypeDef* hfdcan, uint32_t NonMatchingStd, uint32_t, uint32_t, uint32_t) {
+        if (!hfdcan) return HAL_ERROR;
+        fake_hw.fdcan_non_match_std = NonMatchingStd;
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_FDCAN_ActivateNotification(FDCAN_HandleTypeDef* hfdcan, uint32_t, uint32_t) {
+        return hfdcan ? HAL_OK : HAL_ERROR;
+    }
+
+    HAL_StatusTypeDef HAL_FDCAN_Start(FDCAN_HandleTypeDef* hfdcan) {
+        if (!hfdcan) return HAL_ERROR;
+        ++fake_hw.fdcan_start_calls;
+        fake_hw.fdcan_running = true;
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_FDCAN_Stop(FDCAN_HandleTypeDef* hfdcan) {
+        if (!hfdcan) return HAL_ERROR;
+        ++fake_hw.fdcan_stop_calls;
+        fake_hw.fdcan_running = false;
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef* hfdcan, const FDCAN_TxHeaderTypeDef* pTxHeader, const uint8_t* pTxData) {
+        if (!hfdcan || !pTxHeader || !pTxData || fake_hw.fdcan_tx_free == 0U) return HAL_ERROR;
+        std::array<uint8_t, 64> buf{};
+        for (size_t i = 0U; i < 64U; ++i) buf[i] = pTxData[i];
+        fake_hw.fdcan_tx_log.emplace_back(*pTxHeader, buf);
+
+        //simulate hardware internal loopback when configured in internal loopback mode
+        if (hfdcan->Init.Mode == FDCAN_MODE_INTERNAL_LOOPBACK) {
+            FDCAN_RxHeaderTypeDef rx_hdr{};
+            rx_hdr.Identifier = pTxHeader->Identifier;
+            rx_hdr.IdType = pTxHeader->IdType;
+            rx_hdr.RxFrameType = pTxHeader->TxFrameType;
+            rx_hdr.DataLength = pTxHeader->DataLength;
+            rx_hdr.FDFormat = pTxHeader->FDFormat;
+            rx_hdr.BitRateSwitch = pTxHeader->BitRateSwitch;
+            rx_hdr.RxTimestamp = 0x1234U;
+            fake_hw.injectCanRx(FDCAN_RX_FIFO0, rx_hdr, buf);
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef* hfdcan, uint32_t RxLocation, FDCAN_RxHeaderTypeDef* pRxHeader, uint8_t* pRxData) {
+        if (!hfdcan || !pRxHeader || !pRxData) return HAL_ERROR;
+        const size_t idx = (RxLocation == FDCAN_RX_FIFO1) ? 1U : 0U;
+        auto& q = fake_hw.fdcan_rx_fifo[idx];
+        if (q.empty()) return HAL_ERROR;
+        *pRxHeader = q.front().hdr;
+        for (size_t i = 0U; i < 64U; ++i) pRxData[i] = q.front().data[i];
+        q.erase(q.begin());
+        return HAL_OK;
+    }
+
+    uint32_t HAL_FDCAN_GetRxFifoFillLevel(const FDCAN_HandleTypeDef* hfdcan, uint32_t RxFifo) {
+        if (!hfdcan) return 0U;
+        const size_t idx = (RxFifo == FDCAN_RX_FIFO1) ? 1U : 0U;
+        return static_cast<uint32_t>(fake_hw.fdcan_rx_fifo[idx].size());
+    }
+
+    uint32_t HAL_FDCAN_GetTxFifoFreeLevel(const FDCAN_HandleTypeDef* hfdcan) {
+        return hfdcan ? fake_hw.fdcan_tx_free : 0U;
+    }
+
+    HAL_StatusTypeDef HAL_FDCAN_GetProtocolStatus(const FDCAN_HandleTypeDef* hfdcan, FDCAN_ProtocolStatusTypeDef* ProtocolStatus) {
+        if (!hfdcan || !ProtocolStatus) return HAL_ERROR;
+        *ProtocolStatus = fake_hw.fdcan_proto_status;
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_FDCAN_GetErrorCounters(const FDCAN_HandleTypeDef* hfdcan, FDCAN_ErrorCountersTypeDef* ErrorCounters) {
+        if (!hfdcan || !ErrorCounters) return HAL_ERROR;
+        *ErrorCounters = fake_hw.fdcan_err_counters;
+        return HAL_OK;
+    }
+
+    __attribute__((weak)) void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef*, uint32_t) {}
+    __attribute__((weak)) void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef*, uint32_t) {}
+    __attribute__((weak)) void HAL_FDCAN_TxFifoEmptyCallback(FDCAN_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_FDCAN_TxBufferCompleteCallback(FDCAN_HandleTypeDef*, uint32_t) {}
+
+    // ---- Fake SAI1 ----
+    HAL_StatusTypeDef HAL_SAI_Init(SAI_HandleTypeDef* hsai) {
+        if (!hsai) return HAL_ERROR;
+        ++fake_hw.sai_init_calls;
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_SAI_Receive(SAI_HandleTypeDef* hsai, uint8_t* pData, uint16_t Size, uint32_t) {
+        if (!hsai || !pData || Size == 0U) return HAL_ERROR;
+        ++fake_hw.sai_poll_read_calls;
+        for (uint16_t i = 0U; i < Size; ++i) {
+            pData[i] = (fake_hw.sai_rx_pos < fake_hw.sai_rx_queue.size())
+                ? fake_hw.sai_rx_queue[fake_hw.sai_rx_pos++]
+                : 0x00U;
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_SAI_Receive_DMA(SAI_HandleTypeDef* hsai, uint8_t* pData, uint16_t Size) {
+        if (!hsai || !pData || Size == 0U || hsai->hdmarx == nullptr) return HAL_ERROR;
+        ++fake_hw.sai_dma_start_calls;
+        fake_hw.sai_dma_buf = pData;
+        fake_hw.sai_dma_size = Size;
+        fake_hw.sai_dma_running = true;
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_SAI_DMAStop(SAI_HandleTypeDef* hsai) {
+        if (!hsai) return HAL_ERROR;
+        ++fake_hw.sai_dma_stop_calls;
+        fake_hw.sai_dma_running = false;
+        fake_hw.sai_dma_buf = nullptr;
+        fake_hw.sai_dma_size = 0U;
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_SAI_DMAPause(SAI_HandleTypeDef* hsai) {
+        if (!hsai) return HAL_ERROR;
+        ++fake_hw.sai_dma_pause_calls;
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_SAI_DMAResume(SAI_HandleTypeDef* hsai) {
+        if (!hsai) return HAL_ERROR;
+        ++fake_hw.sai_dma_resume_calls;
+        return HAL_OK;
+    }
+
+    __attribute__((weak)) void HAL_SAI_RxHalfCpltCallback(SAI_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_SAI_RxCpltCallback(SAI_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_SAI_ErrorCallback(SAI_HandleTypeDef*) {}
+
+    // ---- Fake PSSI ----
+    HAL_StatusTypeDef HAL_PSSI_Init(PSSI_HandleTypeDef* handle) {
+        if (!handle) return HAL_ERROR;
+        ++fake_hw.pssi_init_calls;
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_PSSI_Receive(PSSI_HandleTypeDef* handle, uint8_t* pData, uint32_t Size, uint32_t) {
+        if (!handle || !pData || Size == 0U) return HAL_ERROR;
+        ++fake_hw.pssi_poll_rx_calls;
+        if (fake_hw.pssi_xfer_status != HAL_OK) return fake_hw.pssi_xfer_status;
+        for (uint32_t i = 0U; i < Size; ++i) {
+            pData[i] = (fake_hw.pssi_rx_pos < fake_hw.pssi_rx_queue.size())
+                ? fake_hw.pssi_rx_queue[fake_hw.pssi_rx_pos++]
+                : 0x00U;
+        }
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_PSSI_Transmit(PSSI_HandleTypeDef* handle, uint8_t* pData, uint32_t Size, uint32_t) {
+        if (!handle || !pData || Size == 0U) return HAL_ERROR;
+        ++fake_hw.pssi_poll_tx_calls;
+        if (fake_hw.pssi_xfer_status != HAL_OK) return fake_hw.pssi_xfer_status;
+        fake_hw.pssi_tx_log.insert(fake_hw.pssi_tx_log.end(), pData, pData + Size);
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_PSSI_Receive_DMA(PSSI_HandleTypeDef* handle, uint32_t* pData, uint32_t Size) {
+        if (!handle || !pData || Size == 0U || handle->hdmarx == nullptr) return HAL_ERROR;
+        ++fake_hw.pssi_dma_rx_calls;
+        if (fake_hw.pssi_xfer_status != HAL_OK) return fake_hw.pssi_xfer_status;
+        auto* dst = reinterpret_cast<uint8_t*>(pData);
+        for (uint32_t i = 0U; i < Size; ++i) {
+            dst[i] = (fake_hw.pssi_rx_pos < fake_hw.pssi_rx_queue.size())
+                ? fake_hw.pssi_rx_queue[fake_hw.pssi_rx_pos++]
+                : 0x00U;
+        }
+        fake_hw.pssi_dma_pending = true;
+        fake_hw.pssi_dma_is_tx = false;
+        if (fake_hw.pssi_dma_auto_complete) fake_hw.completePssiDma(true);
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_PSSI_Transmit_DMA(PSSI_HandleTypeDef* handle, uint32_t* pData, uint32_t Size) {
+        if (!handle || !pData || Size == 0U || handle->hdmatx == nullptr) return HAL_ERROR;
+        ++fake_hw.pssi_dma_tx_calls;
+        if (fake_hw.pssi_xfer_status != HAL_OK) return fake_hw.pssi_xfer_status;
+        const auto* src = reinterpret_cast<const uint8_t*>(pData);
+        fake_hw.pssi_tx_log.insert(fake_hw.pssi_tx_log.end(), src, src + Size);
+        fake_hw.pssi_dma_pending = true;
+        fake_hw.pssi_dma_is_tx = true;
+        if (fake_hw.pssi_dma_auto_complete) fake_hw.completePssiDma(true);
+        return HAL_OK;
+    }
+
+    HAL_StatusTypeDef HAL_PSSI_Abort_DMA(PSSI_HandleTypeDef* handle) {
+        if (!handle) return HAL_ERROR;
+        ++fake_hw.pssi_abort_calls;
+        fake_hw.pssi_dma_pending = false;
+        return HAL_OK;
+    }
+
+    __attribute__((weak)) void HAL_PSSI_TxCpltCallback(PSSI_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_PSSI_RxCpltCallback(PSSI_HandleTypeDef*) {}
+    __attribute__((weak)) void HAL_PSSI_ErrorCallback(PSSI_HandleTypeDef*) {}
 }
