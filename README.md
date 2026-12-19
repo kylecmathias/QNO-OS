@@ -260,10 +260,12 @@ Native C++23 clients on Linux can link directly against `-lqnorail` using [`Linu
 
 ## API Reference
 
-All `QNO::*` module `init()` routines (except `QNO::Rail::init()`) are invoked automatically during `qno_boot()` before `app_setup()` starts.
+All `QNO::*` module `init()` routines (except `QNO::Rail::init()`) are invoked automatically during `qno_boot()` before `app_setup()` starts. Click any module below to expand its full API:
 
-### `QNO::Rail` — [`qno_rail.hpp`](QNO/Inc/qno_rail.hpp)
-High-speed binary IPC and O(1) vector-table RPC over 12 MHz `SPI3` + GPDMA1.
+<details>
+<summary><strong><code>QNO::Rail</code></strong> — 12 MHz SPI3 binary IPC &amp; O(1) vector-table RPC (<code>qno_rail.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_rail.hpp`](QNO/Inc/qno_rail.hpp)
 
 * **Macros & Concepts:**
   * **`RAILDATA`**: Expands to `struct [[gnu::packed]]` so user payload structs have deterministic, padding-free wire layout across STM32 and ARM64 Linux.
@@ -296,8 +298,12 @@ High-speed binary IPC and O(1) vector-table RPC over 12 MHz `SPI3` + GPDMA1.
   * **`call(fn_id, [arg], out_ret, timeout_ms)` / `callVoid(...)` / `callRaw(...)`**: Blocking MCU→MPU RPC returning `true` if the remote call succeeded and populated `out_ret`.
   * **`callAsync(fn_id, [arg])` / `collect(token, out_ret)` / `cancel(token)`**: Pipelined non-blocking RPC — launch up to 8 concurrent calls, poll for completion with `collect()`, or release a slot with `cancel()`.
 
-### `QNO::Bridge` & `QNO::MsgPack` — [`qno_bridge.hpp`](QNO/Inc/qno_bridge.hpp), [`qno_msgpack.hpp`](QNO/Inc/qno_msgpack.hpp)
-MessagePack-RPC over `LPUART1` compatible with the UNO Q's stock `arduino-router`, plus virtual serial console tunneling.
+</details>
+
+<details>
+<summary><strong><code>QNO::Bridge</code> &amp; <code>QNO::MsgPack</code></strong> — MessagePack-RPC over <code>LPUART1</code> &amp; virtual console (<code>qno_bridge.hpp</code>, <code>qno_msgpack.hpp</code>)</summary>
+
+Sources: [`QNO/Inc/qno_bridge.hpp`](QNO/Inc/qno_bridge.hpp), [`QNO/Inc/qno_msgpack.hpp`](QNO/Inc/qno_msgpack.hpp)
 
 * **Lifecycle & Virtual Console (`QNO::Bridge`):**
   * **`init()`**: Starts `LPUART1` DMA/IT reception, launches the `qno_bridge` worker task, and syncs with `arduino-router` (`$/reset`). Called automatically when `QNO_STDIO_BRIDGE_MONITOR = 1`.
@@ -316,11 +322,15 @@ MessagePack-RPC over `LPUART1` compatible with the UNO Q's stock `arduino-router
   * **`Writer`**: Sequential encoder into a caller-supplied `std::span<uint8_t>` (`writeNil`, `writeBool`, `writeInt`, `writeUint`, `writeFloat`, `writeDouble`, `writeString`, `writeBin`, `writeArrayHeader`, `writeMapHeader`, `writeRaw`, generic `write(v)`, `written()`, `ok()`).
   * **`Reader`**: Sequential decoder over a `std::span<const uint8_t>` (`peekTag`, `isNil`, `readNil`, `readBool`, `readInt`, `readUint`, `readFloat`, `readDouble`, `readString`, `readBin`, `readArrayHeader`, `readMapHeader`, `skipValue`, `readRawValue`, generic `read(out)`, `remaining()`).
 
-### Linux MPU Rail SDK — [`qno_rail`](Linux/qno-rail/python/qno_rail/client.py) (Python) & [`qno_rail.hpp`](Linux/qno-rail/include/qno_rail.hpp) (C++)
-Connects user-space Linux applications to `qno-raild` over `/run/qno-rail/rail.sock`.
+</details>
+
+<details>
+<summary><strong>Linux MPU Rail SDK</strong> — Python 3 (<code>qno_rail</code>) &amp; C++23 (<code>libqnorail.so</code>) clients for <code>qno-raild</code></summary>
+
+Sources: [`Linux/qno-rail/python/qno_rail/client.py`](Linux/qno-rail/python/qno_rail/client.py), [`Linux/qno-rail/include/qno_rail.hpp`](Linux/qno-rail/include/qno_rail.hpp)
 
 * **Python (`from qno_rail import RailClient`):**
-  * **`RailClient(sock_path)`**: Connects to `qno-raild` (supports `with RailClient() as rail:`).
+  * **`RailClient(sock_path)`**: Connects to `qno-raild` over `/run/qno-rail/rail.sock` (supports `with RailClient() as rail:`).
   * **`rail.endpoint(pid)`**: Opens a subscribed `Endpoint` context manager with `notify()`, `poll(struct_cls, with_meta)`, `wait(timeout_ms, struct_cls, with_meta)`, `transmit()`, `respond(req_seq, reply)`, and `close()`.
   * **`rail.notify(pid, data)` / `rail.transmit(pid, req, res_cls, timeout_ms)` / `rail.respond(pid, req_seq, reply)`**: One-shot Data Plane calls accepting `bytes`, `str`, or packed `ctypes.Structure` / `ctypes` scalars.
   * **`rail.bind(fn_id, fn, arg_cls)` / `rail.unbind(fn_id)`**: Exposes a Python callable on vtable index `fn_id` for the STM32 to invoke.
@@ -329,8 +339,12 @@ Connects user-space Linux applications to `qno-raild` over `/run/qno-rail/rail.s
 * **C++23 (`qno::rail::Client`, link `-lqnorail`):**
   * Mirrors the MCU/Python API with `connect()`, `disconnect()`, `subscribe(pid)` / `unsubscribe(pid)`, `notify()`, `poll()`, `wait()`, `transmit()`, `bindRaw()` / `unbind()`, `trigger()`, and `call()`.
 
-### `QNO::SPI` — [`qno_spi.hpp`](QNO/Inc/qno_spi.hpp)
-Thread-safe `SPI2` master (`D13` SCK, `D12` MISO, `D11` MOSI) backed by `GPDMA1` Ch6/Ch7.
+</details>
+
+<details>
+<summary><strong><code>QNO::SPI</code></strong> — Thread-safe <code>SPI2</code> master with auto-DMA &amp; async (<code>qno_spi.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_spi.hpp`](QNO/Inc/qno_spi.hpp) (`D13` SCK, `D12` MISO, `D11` MOSI; `GPDMA1` Ch6/Ch7)
 
 * **Types:** `Mode` (`MODE0..MODE3`), `Prescaler` (`DIV2..DIV256`), `BitOrder` (`MSB_FIRST`, `LSB_FIRST`), `Config` (`mode`, `prescaler`, `bit_order`, `cs_active_low`), `Segment` (`tx`, `rx`, `fill_byte` for multi-segment transfers), `AsyncCallback` (`void (*)(bool ok, void* ctx)`).
 * **Bus Control:** `isBusy()`, `waitDone(timeout_ms)`, `abort()`.
@@ -340,8 +354,12 @@ Thread-safe `SPI2` master (`D13` SCK, `D12` MISO, `D11` MOSI) backed by `GPDMA1`
   * **`transact(segments, timeout_ms)`**: Runs multiple `Segment` steps under a **single continuous CS assertion** (e.g., command + dummy + payload).
   * **`writeAsync(...)` / `readAsync(...)` / `transferAsync(...)`**: Non-blocking `GPDMA1` transfers that assert CS, release CS and the bus automatically inside the completion/error ISR, and invoke `AsyncCallback`.
 
-### `QNO::I2C` — [`qno_i2c.hpp`](QNO/Inc/qno_i2c.hpp)
-Dual-bus thread-safe `I2C2` (`Bus::BUS2`: `D20`/`D21`, `GPDMA1` Ch10/11) and `I2C4` (`Bus::BUS4`: `PD13`/`PD12`, `GPDMA1` Ch12/13) master.
+</details>
+
+<details>
+<summary><strong><code>QNO::I2C</code></strong> — Dual-bus <code>I2C2</code> &amp; <code>I2C4</code> master with auto-DMA, async &amp; bus recovery (<code>qno_i2c.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_i2c.hpp`](QNO/Inc/qno_i2c.hpp) (`Bus::BUS2`: `D20`/`D21` Ch10/11; `Bus::BUS4`: `PD13`/`PD12` Ch12/13)
 
 * **Types:** `Bus` (`BUS2`, `BUS4`), `Speed` (`STANDARD_100K`, `FAST_400K`, `FAST_PLUS_1M`), `RegSize` (`BITS_8`, `BITS_16`), `AsyncCallback`.
 * **Bus Utilities:** `setSpeed(bus, speed)`, `probe(bus, addr7)`, `scan(bus, out_addrs)`, `recover(bus)` (clocks 9 SCL pulses + STOP condition to unstick a slave holding SDA low), `isBusy(bus)`, `waitDone(bus, timeout_ms)`, `abort(bus)`.
@@ -350,34 +368,54 @@ Dual-bus thread-safe `I2C2` (`Bus::BUS2`: `D20`/`D21`, `GPDMA1` Ch10/11) and `I2
   * Non-blocking `GPDMA1`: `writeAsync()`, `readAsync()`, `writeRegAsync()`, `readRegAsync()`.
   * `QNO::I2C::Device(bus, addr7, reg_size)` binds a 7-bit address and register width so call sites omit bus/address repetition.
 
-### `QNO::UART` — [`qno_uart.hpp`](QNO/Inc/qno_uart.hpp)
-User-facing `USART1` (`D1` TX / `D0` RX) with `GPDMA1` Ch8 RX + Ch9 TX, coexisting cleanly with `QNO::Bridge` (`LPUART1`).
+</details>
+
+<details>
+<summary><strong><code>QNO::UART</code></strong> — <code>USART1</code> with 512 B background DMA+IDLE RX ring &amp; async TX (<code>qno_uart.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_uart.hpp`](QNO/Inc/qno_uart.hpp) (`D1` TX / `D0` RX; `GPDMA1` Ch8 RX / Ch9 TX)
 
 * **Types:** `Parity` (`NONE`, `EVEN`, `ODD`), `StopBits` (`ONE`, `TWO`), `Config` (`baud`, `parity`, `stop_bits`), `AsyncCallback`.
 * **Configuration & Diagnostics:** `configure(cfg)`, `baudRate()`, `available()`, `flushRx()`, `rxOverruns()`.
 * **TX:** `write(span)`, `write(string_view)`, `writeByte(b)` (auto-DMA when size `> 16 B`), plus non-blocking `writeAsync()`, `isTxBusy()`, `waitTxDone()`, `abortTx()`.
 * **RX (Background 512 B DMA+IDLE Ring):** `read(out, timeout_ms)`, `readExact(out, timeout_ms)`, `readByte(out, timeout_ms)`, `readLine(out, timeout_ms, delim = '\n')`.
 
-### `QNO::CAN` — [`qno_can.hpp`](QNO/Inc/qno_can.hpp)
-Bosch `FDCAN1` (`D4` TX / `D5` RX, 80 MHz `PLL1Q`) supporting Classic CAN and CAN-FD with Bit Rate Switching (BRS).
+</details>
+
+<details>
+<summary><strong><code>QNO::CAN</code></strong> — Bosch <code>FDCAN1</code> Classic CAN &amp; CAN-FD with BRS and hardware filters (<code>qno_can.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_can.hpp`](QNO/Inc/qno_can.hpp) (`D4` TX / `D5` RX; 80 MHz `PLL1Q`)
 
 * **Types:** `Bitrate` (`KBPS_125`, `KBPS_250`, `KBPS_500`, `MBPS_1`), `DataBitrate` (`MBPS_1`, `MBPS_2`, `MBPS_4`, `MBPS_5`), `Mode` (`NORMAL`, `LOOPBACK_INTERNAL`, `LOOPBACK_EXTERNAL`, `BUS_MONITOR`), `FilterType` (`MASK`, `RANGE`, `DUAL`), `Config`, `Frame` (up to 64 B payload, 11/29-bit ID, RTR/FD/BRS/timestamp), `Filter`, `Status` (live hardware TX/RX error counters, `error_passive`, `warning`, `bus_off`, `rx_overruns`), `RxCallback`.
 * **Control & I/O:** `configure(cfg)`, `start()`, `stop()`, `isRunning()`, `addFilter(filter)` (28 std + 8 ext hardware filters routed to FIFO0/1), `setRxCallback(cb, ctx)`, `send(frame, timeout_ms)`, `receive(out, timeout_ms)`, `available()`, `flushRx()`, `txFreeSlots()`, `status()`.
 
-### `QNO::SAI` — [`qno_sai.hpp`](QNO/Inc/qno_sai.hpp)
-`SAI1_Block_A` (`PE2`/`PE6` PDM/audio RX) backed by a circular linked-list `GPDMA1` Ch14 queue.
+</details>
+
+<details>
+<summary><strong><code>QNO::SAI</code></strong> — <code>SAI1_Block_A</code> circular double-buffered ping-pong audio RX (<code>qno_sai.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_sai.hpp`](QNO/Inc/qno_sai.hpp) (`PE2`/`PE6` PDM/audio RX; `GPDMA1` Ch14 circular linked-list)
 
 * **Types:** `SampleRate` (`HZ_8K`, `HZ_16K`, `HZ_32K`, `HZ_44K`, `HZ_48K`, `HZ_96K`), `StreamCallback` (`void (*)(std::span<const uint8_t> half_buf, bool second_half, void* ctx)`), `ErrorCallback`.
 * **Streaming & Capture:** `setSampleRate(rate)`, `sampleRate()`, `startStream(ring_buf, cb, ctx, err_cb)` (zero-copy double-buffered ping-pong DMA), `pauseStream()`, `resumeStream()`, `stopStream()`, `isStreaming()`, blocking one-shot `read(out, timeout_ms)`, plus ISR counters `rxHalfCount()`, `rxFullCount()`, `errorCount()`.
 
-### `QNO::Pssi` — [`qno_pssi.hpp`](QNO/Inc/qno_pssi.hpp)
-8-bit synchronous parallel bus (`PSSI`) with dynamic half-duplex `GPDMA1` Ch15 direction switching.
+</details>
+
+<details>
+<summary><strong><code>QNO::Pssi</code></strong> — 8-bit parallel synchronous bus with dynamic half-duplex DMA (<code>qno_pssi.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_pssi.hpp`](QNO/Inc/qno_pssi.hpp) (`PSSI`; `GPDMA1` Ch15)
 
 * **Types:** `ClockEdge` (`FALLING`, `RISING`), `ControlMode` (`DE_RDY_ALT`, `DE_ONLY`, `RDY_ONLY`, `DISABLED`), `Config` (`clock_edge`, `control`, `de_active_high`, `rdy_active_high`), `AsyncCallback`.
 * **Control & I/O:** `configure(cfg)`, `isBusy()`, `waitDone(timeout_ms)`, `abort()`, blocking `receive(out)` / `transmit(data)` (auto-DMA for 4-byte-aligned buffers `> 16 B`), and WORD-aligned non-blocking `receiveAsync(out_words, cb, ctx)` / `transmitAsync(words, cb, ctx)`.
 
-### `QNO::Task` & `QNO::ThisTask` — [`qno_task.hpp`](QNO/Inc/qno_task.hpp)
-Statically allocated RAII FreeRTOS task wrapper (zero heap usage).
+</details>
+
+<details>
+<summary><strong><code>QNO::Task</code> &amp; <code>QNO::ThisTask</code></strong> — Zero-heap static RAII FreeRTOS tasks (<code>qno_task.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_task.hpp`](QNO/Inc/qno_task.hpp)
 
 * **Types:** `TaskPriority` (`IDLE`, `LOW`, `NORMAL`, `HIGH`, `REALTIME`), `TaskFn` (`void (*)(void* arg)`).
 * **`QNO::Task<StackBytes = 1024>`:**
@@ -388,8 +426,12 @@ Statically allocated RAII FreeRTOS task wrapper (zero heap usage).
   * **`isRunning()` / `suspend()` / `resume()` / `stackHighWaterMark()` / `nativeHandle()`**: Live task control and free stack headroom in bytes.
 * **`QNO::ThisTask`:** `sleep(ms)`, `yield()`, `shouldStop()`, `stackHighWaterMark()`.
 
-### `QNO::GPIO` — [`qno_gpio.hpp`](QNO/Inc/qno_gpio.hpp)
-Digital pin control and external interrupts mapped to Arduino UNO Q header pins.
+</details>
+
+<details>
+<summary><strong><code>QNO::GPIO</code></strong> — Digital I/O &amp; hardware EXTI interrupts (<code>qno_gpio.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_gpio.hpp`](QNO/Inc/qno_gpio.hpp)
 
 * **Enums & Structs:**
   * **`QNO::Pins`**: Pin identifiers `D0–D13`, `A0–A5` (aliased as `D14–D19`), `D20–D21` (`SDA`/`SCL`), and onboard active-low RGB channels `LED3_R/G/B`, `LED4_R/G/B` (`LED_BUILTIN = LED3_R`).
@@ -402,8 +444,12 @@ Digital pin control and external interrupts mapped to Arduino UNO Q header pins.
   * **`getRaw(pin)`**: Resolves a `QNO::Pins` enum to its underlying STM32 `GPIO_TypeDef*` port and pin bitmask.
   * **`attachInterrupt(pin, isr, edge, arg, pull)` / `detachInterrupt(pin)`**: Configures an EXTI line with a user callback (`void (*)(void*)`) and enables/disables its NVIC IRQ.
 
-### `QNO::Signal` — [`qno_signal.hpp`](QNO/Inc/qno_signal.hpp)
-14-bit ADC input, 12-bit DAC output, DMA waveform synthesis, and multi-timer hardware PWM.
+</details>
+
+<details>
+<summary><strong><code>QNO::Signal</code></strong> — 14-bit ADC, 12-bit DAC, CORDIC+DMA waveforms &amp; PWM (<code>qno_signal.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_signal.hpp`](QNO/Inc/qno_signal.hpp)
 
 * **Constants & Enums:** `ADC_14_MAX` (`16383`), `ADC_INVALID` (`0xFFFF`), `DAC_12_MAX` (`4095`), `DAC_12_50` (`2047`), `PWM_DUTY_MAX` (`0xFFFFFFFFU`), `PWM_DUTY_50` (`0x7FFFFFFFU`), and `Waveform` (`SINE`, `SQUARE`, `TRIANGLE`, `SAWTOOTH`, `IMPULSE`).
 * **Functions:**
@@ -413,8 +459,12 @@ Digital pin control and external interrupts mapped to Arduino UNO Q header pins.
   * **`analogGenerator(pin, wave, frequency, amplitude, phase, offset)` / `stopAnalogGenerator(pin)`**: Synthesizes a continuous waveform via hardware `CORDIC` + `TIM7` + `GPDMA1` circular DMA into `DAC1` (clamped safely to `[0, VREF]`).
   * **`PWMGenerator(pin, duty, frequency)` / `stopPWMGenerator(pin)`**: Configures hardware `TIM1`/`TIM3`/`TIM4` PWM with 32-bit duty scaling (`0..UINT32_MAX`) and automatically rescales active sibling channels sharing the same timer when `frequency` changes.
 
-### `QNO::LED` — [`qno_leds.hpp`](QNO/Inc/qno_leds.hpp)
-Onboard RGB LEDs and the 8×13 Charlieplexed LED matrix.
+</details>
+
+<details>
+<summary><strong><code>QNO::LED</code></strong> — Onboard RGB LEDs &amp; 8×13 Charlieplexed BAM matrix (<code>qno_leds.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_leds.hpp`](QNO/Inc/qno_leds.hpp)
 
 * **Types:** `LEDMatrix` (`std::array<std::array<uint8_t, 13>, 8>`), `RGBLED` (`LED3`, `LED4`), `RGBChannels` (`R`, `G`, `B` in `0..255`).
 * **Functions:**
@@ -423,8 +473,12 @@ Onboard RGB LEDs and the 8×13 Charlieplexed LED matrix.
   * **`clearMatrix()`**: Blanks all 104 matrix LEDs.
   * **`updateRGBLED(led, channels)`**: Updates `TIM5` (`LED3`) or `TIM8` complementary channels (`LED4`) RGB PWM brightness.
 
-### `QNO::Time` — [`qno_time.hpp`](QNO/Inc/qno_time.hpp)
-Monotonic microsecond timestamps and LSE 32.768 kHz real-time clock.
+</details>
+
+<details>
+<summary><strong><code>QNO::Time</code></strong> — 64-bit monotonic <code>TIM2</code> timestamps &amp; LSE RTC (<code>qno_time.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_time.hpp`](QNO/Inc/qno_time.hpp)
 
 * **Types:** `DateTime` (`year` `0..99` representing `20XX`, `month` `1..12`, `day` `1..31`, `hour` `0..23`, `minute` `0..59`, `second` `0..59`, `milliseconds` `0..999`, `weekday` `1..7`).
 * **Functions:**
@@ -432,8 +486,12 @@ Monotonic microsecond timestamps and LSE 32.768 kHz real-time clock.
   * **`isRTCValid()`**: Checks the dedicated RTC backup sentinel register (`RTC_BKP_DR24`) to determine whether the LSE RTC holds a valid time across resets.
   * **`setRTC(dt)` / `getRTC()`**: Thread-safe calendar & millisecond sub-second RTC read/write.
 
-### `QNO::Lock` — [`qno_lock.hpp`](QNO/Inc/qno_lock.hpp)
-Statically allocated FreeRTOS synchronization primitives (zero heap usage).
+</details>
+
+<details>
+<summary><strong><code>QNO::Lock</code></strong> — Zero-heap static FreeRTOS Mutex, LockGuard &amp; Semaphore (<code>qno_lock.hpp</code>)</summary>
+
+Source: [`QNO/Inc/qno_lock.hpp`](QNO/Inc/qno_lock.hpp)
 
 * **Constants:** `NO_WAIT` (`0`) for non-blocking try-locks, `WAIT_FOREVER` (`-1`) for indefinite blocking.
 * **`QNO::Mutex`** (priority-inheritance mutex):
@@ -446,33 +504,30 @@ Statically allocated FreeRTOS synchronization primitives (zero heap usage).
   * **`wait(timeout)` / `post()`**: Task-context take and give.
   * **`waitFromISR()` / `postFromISR()`**: ISR-safe take and give with automatic deferred context-switch trigger (`portYIELD_FROM_ISR`).
 
-### `QNO::Sys` — [`qno_sys.hpp`](QNO/Inc/qno_sys.hpp)
-Silicon identity, FreeRTOS telemetry, and Cortex-M33 fault configuration.
+</details>
 
-* **Types:** `ResetReason` (`UNKNOWN`, `POWER_ON`, `PIN`, `SOFTWARE`, `WATCHDOG`, `LOW_POWER`), `HeapStats` (`free_bytes`, `min_ever_free_bytes`).
-* **Functions:**
+<details>
+<summary><strong><code>QNO::Sys</code>, <code>QNO::Logging</code> &amp; Configuration Switches</strong> (<code>qno_sys.hpp</code>, <code>qno_logging.hpp</code>, <code>qno_config.hpp</code>)</summary>
+
+Sources: [`QNO/Inc/qno_sys.hpp`](QNO/Inc/qno_sys.hpp), [`QNO/Inc/qno_logging.hpp`](QNO/Inc/qno_logging.hpp), [`QNO/Inc/qno_config.hpp`](QNO/Inc/qno_config.hpp)
+
+* **`QNO::Sys`:**
+  * **Types:** `ResetReason` (`UNKNOWN`, `POWER_ON`, `PIN`, `SOFTWARE`, `WATCHDOG`, `LOW_POWER`), `HeapStats` (`free_bytes`, `min_ever_free_bytes`).
   * **`getHeapStats()`**: Returns current and historical minimum free bytes in FreeRTOS `heap_4`.
   * **`getCurrentTaskStackHighWaterMark()`**: Returns the minimum remaining free stack of the calling task in **bytes**.
   * **`getResetReason()`**: Returns the hardware reset cause latched from `RCC->CSR` at boot.
   * **`getUniqueID()`**: Reads the factory-programmed 96-bit STM32U585 silicon UID as `std::array<uint32_t, 3>`.
   * **`reset()`**: Issues an immediate `NVIC_SystemReset()`.
+* **`QNO::Logging` & Runtime Guards:**
+  * **Log Functions:** `LOG(text)`, `WARN(text)`, `CRITICAL(text)` (ANSI-colored, compiled out when `ENABLE_LOGGING` is undefined), and `[[noreturn]] FATAL(text)` (always active — dumps crash message over raw polled UART and halts).
+  * **Runtime Guard Macros** (compiled out when `RUNTIME_CHECKS = 0`): `QNO_CHECK_WARN(cond, msg)`, `QNO_CHECK_CRITICAL(cond, msg, ...)`, `QNO_CHECK_FATAL(cond, msg)`.
+* **Configuration Switches (`qno_config.hpp`):**
+  * **`ENABLE_LOGGING`** (`1`) / **`RUNTIME_CHECKS`** (`1`): Toggle non-fatal logs and runtime parameter/ISR guards.
+  * **`QNO_STDIO_LPUART1`** (`1`) / **`QNO_STDIO_BRIDGE_MONITOR`** (`1`): Select `LPUART1` vs `USART1` stdio and Bridge virtual console tunneling.
+  * **`QNO_RAIL_SLOT_SIZE`** (`256`) / **`QNO_RAIL_ALLOW_SHARED_CHANNELS`** (`0`) / **`QNO_RAIL_ENDPOINT_QUEUE_DEPTH`** (`8`) / **`QNO_RAIL_MAX_RPC_FUNCS`** (`64`): Rail SPI3 wire slot size (power-of-2: `32`–`512`), endpoint sharing, queue depth, and RPC vtable size.
+  * **`MAIN_STACK_DEPTH`** (`8192 B`) / **`TASK_STACK_DEPTH`** (`1024 B`) / **`MAIN_PRIORITY`** / **`TASK_PRIORITY`**: User task stack sizes and FreeRTOS priorities (verified by `static_assert`).
 
-### `QNO::Logging` & Runtime Guards — [`qno_logging.hpp`](QNO/Inc/qno_logging.hpp)
-* **Log Functions:** `LOG(text)`, `WARN(text)`, `CRITICAL(text)` (ANSI-colored, compiled out when `ENABLE_LOGGING` is undefined), and `[[noreturn]] FATAL(text)` (always active — dumps crash message over raw polled UART and halts).
-* **Runtime Guard Macros** (compiled out when `RUNTIME_CHECKS = 0`):
-  * **`QNO_CHECK_WARN(cond, msg)`**: Logs a warning if `cond` fails and continues execution.
-  * **`QNO_CHECK_CRITICAL(cond, msg, ...)`**: Logs a critical error and immediately executes `return __VA_ARGS__;` if `cond` fails.
-  * **`QNO_CHECK_FATAL(cond, msg)`**: Halts via `Logging::FATAL(msg)` if `cond` fails (e.g., calling blocking mutex APIs from ISR context).
-
-### Configuration Switches (`QNO/Inc/qno_config.hpp`)
-* **`ENABLE_LOGGING`** (`1`): Enable/disable `LOG`/`WARN`/`CRITICAL` output.
-* **`RUNTIME_CHECKS`** (`1`): Enable/disable `QNO_CHECK_*` runtime parameter & ISR guards.
-* **`QNO_STDIO_LPUART1`** (`1`): Route stdio over `LPUART1` (UNO Q Linux bridge) vs `USART1` (`D1/D0` header).
-* **`QNO_STDIO_BRIDGE_MONITOR`** (`1`): Tunnel `printf`/`stdin` through `QNO::Bridge` (`mon/write`, `mon/read`) while `arduino-router` owns `/dev/ttyHS1`.
-* **`QNO_RAIL_SLOT_SIZE`** (`256`): SPI3 DMA frame slot size (power-of-2: `32`, `64`, `128`, `256`, or `512` bytes; must match `Linux/protocol/rail_protocol.hpp`).
-* **`QNO_RAIL_ALLOW_SHARED_CHANNELS`** (`0`): Enforce unique endpoint PIDs (`0`) or allow multi-subscriber fanout (`1`).
-* **`QNO_RAIL_ENDPOINT_QUEUE_DEPTH`** (`8`) / **`QNO_RAIL_MAX_RPC_FUNCS`** (`64`): Per-endpoint RX ring depth and RPC vector-table size.
-* **`MAIN_STACK_DEPTH`** (`8192 B`) / **`TASK_STACK_DEPTH`** (`1024 B`) / **`MAIN_PRIORITY`** / **`TASK_PRIORITY`**: User task stack sizes and FreeRTOS priorities (verified by `static_assert`).
+</details>
 
 ---
 
