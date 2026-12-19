@@ -123,6 +123,10 @@ namespace QNO::SAI {
         g_half_count.store(0U, std::memory_order_relaxed);
         g_full_count.store(0U, std::memory_order_relaxed);
         g_err_count.store(0U, std::memory_order_relaxed);
+        if (hsai_BlockA1.SlotInit.SlotActive == 0U) {
+            hsai_BlockA1.SlotInit.SlotActive = SAI_SLOTACTIVE_0;
+            (void)HAL_SAI_Init(&hsai_BlockA1);
+        }
         g_initialized = true;
     }
 
@@ -140,6 +144,9 @@ namespace QNO::SAI {
             g_paused.store(false, std::memory_order_release);
         }
 
+        if (hsai_BlockA1.SlotInit.SlotActive == 0U) {
+            hsai_BlockA1.SlotInit.SlotActive = SAI_SLOTACTIVE_0;
+        }
         hsai_BlockA1.Init.AudioFrequency = toHalAudioFreq(rate);
         if (HAL_SAI_Init(&hsai_BlockA1) != HAL_OK) return false;
         g_rate = rate;
@@ -216,6 +223,9 @@ namespace QNO::SAI {
         if (!guard || !g_streaming.load(std::memory_order_acquire)) return false;
         if (g_paused.load(std::memory_order_acquire)) return true;
 
+#if defined(__arm__) || defined(__thumb__)
+        __HAL_SAI_DISABLE_IT(&hsai_BlockA1, SAI_IT_OVRUDR);
+#endif
         const bool ok = (HAL_SAI_DMAPause(&hsai_BlockA1) == HAL_OK);
         if (ok) g_paused.store(true, std::memory_order_release);
         return ok;
@@ -230,6 +240,11 @@ namespace QNO::SAI {
         if (!guard || !g_streaming.load(std::memory_order_acquire)) return false;
         if (!g_paused.load(std::memory_order_acquire)) return true;
 
+#if defined(__arm__) || defined(__thumb__)
+        SET_BIT(hsai_BlockA1.Instance->CR2, SAI_xCR2_FFLUSH);
+        __HAL_SAI_CLEAR_FLAG(&hsai_BlockA1, SAI_FLAG_OVRUDR);
+        __HAL_SAI_ENABLE_IT(&hsai_BlockA1, SAI_IT_OVRUDR);
+#endif
         const bool ok = (HAL_SAI_DMAResume(&hsai_BlockA1) == HAL_OK);
         if (ok) g_paused.store(false, std::memory_order_release);
         return ok;
