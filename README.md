@@ -21,7 +21,7 @@ Developing deterministic, high-throughput firmware on the UNO Q's stock software
 3. **Unused High-Speed Interconnect:** The UNO Q wires an internal SPI bus (`/dev/spidev0.0` ↔ STM32 `SPI3`) directly between the Qualcomm Linux MPU and STM32U585, which sits idle unless driven by a dedicated DMA transport and Linux multiplexer.
 4. **Silent Hardware Faults & Blind Iteration:** Bare-metal firmware that hangs in `while (1)` on faults or lacks host-side unit tests slows down debugging and makes regressions easy to miss.
 
-**QNO-OS** addresses all four with direct FreeRTOS + HAL control, drop-in `QNO::Bridge` compatibility, the 12 MHz `QNO::Rail` SPI3 stack, Cortex-M33 register crash dumps, and a two-tier host + on-target verification suite (**5,317 total assertions**).
+**QNO-OS** addresses all four with direct FreeRTOS + HAL control, full **GPDMA1** serial/bus drivers (`SPI`, `I2C`, `UART`, `FDCAN`, `SAI`, `PSSI`), zero-heap RAII **`QNO::Task`** wrappers, drop-in `QNO::Bridge` compatibility, the 12 MHz `QNO::Rail` SPI3 stack, Cortex-M33 register crash dumps, and a two-tier host + on-target verification suite (**5,993 total assertions**).
 
 ---
 
@@ -52,9 +52,11 @@ Developing deterministic, high-throughput firmware on the UNO Q's stock software
 |  ---------------------------------------------------------------  |
 |  QNO C++23 System & Driver Layer (QNO/Inc, QNO/Src)               |
 |   ├── IPC/RPC: QNO::Rail (SPI3 DMA) | QNO::Bridge + QNO::MsgPack  |
+|   ├── Buses  : QNO::SPI | QNO::I2C | QNO::UART | QNO::CAN         |
+|   ├── Stream : QNO::SAI (Circular DMA) | QNO::Pssi (8-bit Parallel)|
 |   ├── Periph : QNO::GPIO | QNO::Signal (ADC/DAC/CORDIC/PWM)       |
 |   ├── Visual : QNO::LED (TIM5/TIM8 RGB + TIM16 8x13 BAM Matrix)   |
-|   └── Core   : QNO::Time | QNO::Lock | QNO::Sys | QNO::Logging    |
+|   └── Core   : QNO::Task | QNO::Lock | QNO::Time | QNO::Sys | Log |
 |  ---------------------------------------------------------------  |
 |  FreeRTOS Kernel (ARM CM33 NTZ, static allocation, heap_4)        |
 |  STM32U5xx HAL + CMSIS + CubeMX Init (Core/, Drivers/)            |
@@ -84,8 +86,8 @@ QNO-OS/
 ├── Drivers/                        # STM32U5xx HAL & CMSIS
 ├── Middlewares/FreeRTOS-Kernel/    # FreeRTOS kernel (CM33 non-TrustZone port)
 ├── Tests/
-│   ├── Unit/                       # Host-side doctest unit tests (9 suites) + STM32/RTOS fakes
-│   └── Hardware/                   # On-target UNO Q verification suite (1,614 cases) + Linux peers
+│   ├── Unit/                       # Host-side doctest unit tests (16 suites) + STM32/RTOS fakes
+│   └── Hardware/                   # On-target UNO Q verification suite (1,708 cases) + Linux peers
 ├── CMakeLists.txt                  # Firmware build (supports Src/ user app or QNO_HW_TESTS=ON)
 ├── CMakePresets.json               # Debug, Release, and HwTests presets (arm-none-eabi + Ninja)
 ├── flash.ps1                       # Build, OpenOCD SWD flash over SSH, and live serial monitor
@@ -113,6 +115,29 @@ Designed as a low-latency, high-throughput companion to `QNO::Bridge`:
 ### `QNO::Signal` & `QNO::LED`
 * **Analog & Waveforms:** 14-bit `ADC1` reads (`0..16383`), 12-bit `DAC1` outputs (`0..4095`), hardware `TIM1`/`TIM3`/`TIM4` PWM with automatic sibling-channel CCR rescaling when frequency changes on a shared timer, and continuous DMA waveform synthesis (`SINE`, `SQUARE`, `TRIANGLE`, `SAWTOOTH`, `IMPULSE`) using the **CORDIC** coprocessor + `TIM7` + `GPDMA1` → `DAC1`.
 * **Onboard LEDs & 8×13 Matrix:** `TIM5` (LED3) and `TIM8` complementary channels (LED4) drive RGB PWM; `TIM16` scans the Charlieplexed 8×13 LED matrix at ~6.7 kHz using double-buffered 5-bit Binary Angle Modulation (BAM) while preserving upper `GPIOF` (`PF11..PF15`) pin states.
+
+### External Bus Drivers & Complete 16-Channel `GPDMA1` Map
+All six STM32U585 external communication buses (`SPI2`, `I2C2`/`I2C4`, `USART1`, `FDCAN1`, `SAI1`, and `PSSI`) have thread-safe C++23 drivers backed by hardware DMA and ISR-releasable binary semaphore bus locks:
+* **Auto-DMA Yielding + Non-Blocking Async:** Blocking transfers in `QNO::SPI`, `QNO::I2C`, `QNO::UART`, and `QNO::Pssi` automatically use fast polling for tiny payloads and transparently switch to `GPDMA1` (yielding the CPU to other FreeRTOS tasks until completion ISR) for larger buffers — alongside explicit `*Async()` non-blocking APIs with completion callbacks.
+* **Background DMA+IDLE & Circular Audio:** `QNO::UART` continuously feeds a 512 B lock-free RX ring via `GPDMA1` + IDLE-line interrupts, while `QNO::SAI` links a circular `GPDMA1` linked-list queue for zero-copy double-buffered half/full ping-pong capture.
+* **Bosch `FDCAN1` (80 MHz `PLL1Q`):** Dedicated hardware Message RAM (no DMA channel needed) with exact zero-error bit timings for Classic CAN (`125k`–`1M`) and CAN-FD with BRS (`1M`–`5M` data phase, up to 64 B payloads), 28 standard + 8 extended hardware filters, and ISR-fed RX ring.
+
+| GPDMA1 Channels | Peripheral | QNO Driver | Transfer Mode |
+| :--- | :--- | :--- | :--- |
+| **Ch0 / Ch1** | `LPUART1` RX / TX | `QNO::Bridge` | Standard (`DMA_NORMAL`) |
+| **Ch2 / Ch3** | `SPI3` RX / TX | `QNO::Rail` | Zero-copy 16-slot ring |
+| **Ch4 / Ch5** | `DAC1` Ch1 / Ch2 | `QNO::Signal` | Circular Linked-List (TIM7) |
+| **Ch6 / Ch7** | `SPI2` RX / TX | `QNO::SPI` | Auto-DMA (`> 16 B`) & Async |
+| **Ch8 / Ch9** | `USART1` RX / TX | `QNO::UART` | DMA+IDLE RX Ring & Async TX |
+| **Ch10 / Ch11** | `I2C2` RX / TX | `QNO::I2C` (`BUS2`) | Auto-DMA (`> 8 B`) & Async |
+| **Ch12 / Ch13** | `I2C4` RX / TX | `QNO::I2C` (`BUS4`) | Auto-DMA (`> 8 B`) & Async |
+| **Ch14** | `SAI1_Block_A` RX | `QNO::SAI` | Circular Linked-List Ping-Pong |
+| **Ch15** | `DCMI_PSSI` RX / TX | `QNO::Pssi` | Dynamic Half-Duplex Word DMA |
+
+### `QNO::Task` — Zero-Heap Static RAII FreeRTOS Tasks
+* `QNO::Task<StackBytes>` embeds `StaticTask_t` and `StackType_t[]` directly inside the object (**0 B heap usage**, compile-time `static_assert` on stack size/alignment) with all implementation shared in a non-templated base to avoid Flash bloat.
+* An internal trampoline lets task functions simply `return` (no manual `vTaskDelete(nullptr)`), signals `join()`, and parks via `vTaskSuspend(nullptr)` so `join()` / `stop()` / `start()` / `~Task()` synchronously delete the TCB — making rapid restarts and stack-scoped RAII destruction completely deterministic without waiting on the FreeRTOS Idle task.
+* Cooperative cancellation via `QNO::ThisTask::shouldStop()` ensures tasks release any held `QNO::Mutex` cleanly before exiting, with an automatic timeout fallback for uncooperative loops.
 
 ### `QNO::Sys`, Fault Diagnostics & Runtime Guards
 * Naked Cortex-M33 assembly fault handlers (`HardFault`, `BusFault`, `UsageFault`, `MemManage`) unwind `MSP`/`PSP` and dump stacked `R0–R3, R12, LR, PC, xPSR` plus `CFSR, HFSR, DFSR, MMFAR, BFAR` over polled UART instead of silently spinning.
@@ -304,6 +329,65 @@ Connects user-space Linux applications to `qno-raild` over `/run/qno-rail/rail.s
 * **C++23 (`qno::rail::Client`, link `-lqnorail`):**
   * Mirrors the MCU/Python API with `connect()`, `disconnect()`, `subscribe(pid)` / `unsubscribe(pid)`, `notify()`, `poll()`, `wait()`, `transmit()`, `bindRaw()` / `unbind()`, `trigger()`, and `call()`.
 
+### `QNO::SPI` — [`qno_spi.hpp`](QNO/Inc/qno_spi.hpp)
+Thread-safe `SPI2` master (`D13` SCK, `D12` MISO, `D11` MOSI) backed by `GPDMA1` Ch6/Ch7.
+
+* **Types:** `Mode` (`MODE0..MODE3`), `Prescaler` (`DIV2..DIV256`), `BitOrder` (`MSB_FIRST`, `LSB_FIRST`), `Config` (`mode`, `prescaler`, `bit_order`, `cs_active_low`), `Segment` (`tx`, `rx`, `fill_byte` for multi-segment transfers), `AsyncCallback` (`void (*)(bool ok, void* ctx)`).
+* **Bus Control:** `isBusy()`, `waitDone(timeout_ms)`, `abort()`.
+* **`QNO::SPI::Device`** (lightweight per-chip handle storing CS pin + bus config):
+  * **`open(cs_pin, cfg)` / `close()` / `isOpen()` / `config()`**: Initializes/releases the chip-select GPIO and binds device settings (reconfigures `SPI2` automatically only when switching between devices with different modes/prescalers).
+  * **`write(data, timeout_ms)` / `read(out, fill_byte, timeout_ms)` / `transfer(tx, rx, timeout_ms)`**: Blocking transfers (auto-yield via `GPDMA1` when size `> 16 B`).
+  * **`transact(segments, timeout_ms)`**: Runs multiple `Segment` steps under a **single continuous CS assertion** (e.g., command + dummy + payload).
+  * **`writeAsync(...)` / `readAsync(...)` / `transferAsync(...)`**: Non-blocking `GPDMA1` transfers that assert CS, release CS and the bus automatically inside the completion/error ISR, and invoke `AsyncCallback`.
+
+### `QNO::I2C` — [`qno_i2c.hpp`](QNO/Inc/qno_i2c.hpp)
+Dual-bus thread-safe `I2C2` (`Bus::BUS2`: `D20`/`D21`, `GPDMA1` Ch10/11) and `I2C4` (`Bus::BUS4`: `PD13`/`PD12`, `GPDMA1` Ch12/13) master.
+
+* **Types:** `Bus` (`BUS2`, `BUS4`), `Speed` (`STANDARD_100K`, `FAST_400K`, `FAST_PLUS_1M`), `RegSize` (`BITS_8`, `BITS_16`), `AsyncCallback`.
+* **Bus Utilities:** `setSpeed(bus, speed)`, `probe(bus, addr7)`, `scan(bus, out_addrs)`, `recover(bus)` (clocks 9 SCL pulses + STOP condition to unstick a slave holding SDA low), `isBusy(bus)`, `waitDone(bus, timeout_ms)`, `abort(bus)`.
+* **Bus & `QNO::I2C::Device` Transfers:**
+  * Blocking (auto-DMA when size `> 8 B`): `write()`, `read()`, `writeRead()`, `writeReg()`, `readReg()`, `writeReg8()`, `readReg8()`.
+  * Non-blocking `GPDMA1`: `writeAsync()`, `readAsync()`, `writeRegAsync()`, `readRegAsync()`.
+  * `QNO::I2C::Device(bus, addr7, reg_size)` binds a 7-bit address and register width so call sites omit bus/address repetition.
+
+### `QNO::UART` — [`qno_uart.hpp`](QNO/Inc/qno_uart.hpp)
+User-facing `USART1` (`D1` TX / `D0` RX) with `GPDMA1` Ch8 RX + Ch9 TX, coexisting cleanly with `QNO::Bridge` (`LPUART1`).
+
+* **Types:** `Parity` (`NONE`, `EVEN`, `ODD`), `StopBits` (`ONE`, `TWO`), `Config` (`baud`, `parity`, `stop_bits`), `AsyncCallback`.
+* **Configuration & Diagnostics:** `configure(cfg)`, `baudRate()`, `available()`, `flushRx()`, `rxOverruns()`.
+* **TX:** `write(span)`, `write(string_view)`, `writeByte(b)` (auto-DMA when size `> 16 B`), plus non-blocking `writeAsync()`, `isTxBusy()`, `waitTxDone()`, `abortTx()`.
+* **RX (Background 512 B DMA+IDLE Ring):** `read(out, timeout_ms)`, `readExact(out, timeout_ms)`, `readByte(out, timeout_ms)`, `readLine(out, timeout_ms, delim = '\n')`.
+
+### `QNO::CAN` — [`qno_can.hpp`](QNO/Inc/qno_can.hpp)
+Bosch `FDCAN1` (`D4` TX / `D5` RX, 80 MHz `PLL1Q`) supporting Classic CAN and CAN-FD with Bit Rate Switching (BRS).
+
+* **Types:** `Bitrate` (`KBPS_125`, `KBPS_250`, `KBPS_500`, `MBPS_1`), `DataBitrate` (`MBPS_1`, `MBPS_2`, `MBPS_4`, `MBPS_5`), `Mode` (`NORMAL`, `LOOPBACK_INTERNAL`, `LOOPBACK_EXTERNAL`, `BUS_MONITOR`), `FilterType` (`MASK`, `RANGE`, `DUAL`), `Config`, `Frame` (up to 64 B payload, 11/29-bit ID, RTR/FD/BRS/timestamp), `Filter`, `Status` (live hardware TX/RX error counters, `error_passive`, `warning`, `bus_off`, `rx_overruns`), `RxCallback`.
+* **Control & I/O:** `configure(cfg)`, `start()`, `stop()`, `isRunning()`, `addFilter(filter)` (28 std + 8 ext hardware filters routed to FIFO0/1), `setRxCallback(cb, ctx)`, `send(frame, timeout_ms)`, `receive(out, timeout_ms)`, `available()`, `flushRx()`, `txFreeSlots()`, `status()`.
+
+### `QNO::SAI` — [`qno_sai.hpp`](QNO/Inc/qno_sai.hpp)
+`SAI1_Block_A` (`PE2`/`PE6` PDM/audio RX) backed by a circular linked-list `GPDMA1` Ch14 queue.
+
+* **Types:** `SampleRate` (`HZ_8K`, `HZ_16K`, `HZ_32K`, `HZ_44K`, `HZ_48K`, `HZ_96K`), `StreamCallback` (`void (*)(std::span<const uint8_t> half_buf, bool second_half, void* ctx)`), `ErrorCallback`.
+* **Streaming & Capture:** `setSampleRate(rate)`, `sampleRate()`, `startStream(ring_buf, cb, ctx, err_cb)` (zero-copy double-buffered ping-pong DMA), `pauseStream()`, `resumeStream()`, `stopStream()`, `isStreaming()`, blocking one-shot `read(out, timeout_ms)`, plus ISR counters `rxHalfCount()`, `rxFullCount()`, `errorCount()`.
+
+### `QNO::Pssi` — [`qno_pssi.hpp`](QNO/Inc/qno_pssi.hpp)
+8-bit synchronous parallel bus (`PSSI`) with dynamic half-duplex `GPDMA1` Ch15 direction switching.
+
+* **Types:** `ClockEdge` (`FALLING`, `RISING`), `ControlMode` (`DE_RDY_ALT`, `DE_ONLY`, `RDY_ONLY`, `DISABLED`), `Config` (`clock_edge`, `control`, `de_active_high`, `rdy_active_high`), `AsyncCallback`.
+* **Control & I/O:** `configure(cfg)`, `isBusy()`, `waitDone(timeout_ms)`, `abort()`, blocking `receive(out)` / `transmit(data)` (auto-DMA for 4-byte-aligned buffers `> 16 B`), and WORD-aligned non-blocking `receiveAsync(out_words, cb, ctx)` / `transmitAsync(words, cb, ctx)`.
+
+### `QNO::Task` & `QNO::ThisTask` — [`qno_task.hpp`](QNO/Inc/qno_task.hpp)
+Statically allocated RAII FreeRTOS task wrapper (zero heap usage).
+
+* **Types:** `TaskPriority` (`IDLE`, `LOW`, `NORMAL`, `HIGH`, `REALTIME`), `TaskFn` (`void (*)(void* arg)`).
+* **`QNO::Task<StackBytes = 1024>`:**
+  * **`Task(name, fn, prio = TaskPriority::LOW)`**: Pure constructor (safe for global/static objects before scheduler boot); `~Task()` stops and synchronously reaps the task before stack storage is destroyed.
+  * **`start(arg = nullptr)`**: Spawns the static task via `xTaskCreateStatic`; restartable after `join()` or `stop()`.
+  * **`stop(timeout_ms = 500)`**: Signals `ThisTask::shouldStop()`, waits up to `timeout_ms` for cooperative exit, and safely force-deletes on timeout.
+  * **`join(timeout_ms = WAIT_FOREVER)`**: Blocks until a one-shot task returns naturally and synchronously reaps its TCB.
+  * **`isRunning()` / `suspend()` / `resume()` / `stackHighWaterMark()` / `nativeHandle()`**: Live task control and free stack headroom in bytes.
+* **`QNO::ThisTask`:** `sleep(ms)`, `yield()`, `shouldStop()`, `stackHighWaterMark()`.
+
 ### `QNO::GPIO` — [`qno_gpio.hpp`](QNO/Inc/qno_gpio.hpp)
 Digital pin control and external interrupts mapped to Arduino UNO Q header pins.
 
@@ -427,28 +511,29 @@ ssh arduino@<UNOQ_IP> "systemctl status qno-raild --no-pager"
 QNO-OS uses a two-tier verification workflow driven by [`test.ps1`](test.ps1):
 
 ### Tier 1 — Host Unit Tests (`Tests/Unit/`, `doctest`)
-Compiles `QNO/Src/*.cpp` natively on the host against deterministic STM32U5 HAL, FreeRTOS, and SPI3/LPUART1 DMA fakes.
+Compiles `QNO/Src/*.cpp` natively on the host against deterministic STM32U5 HAL, FreeRTOS, and GPDMA1/peripheral fakes.
 ```powershell
-.\test.ps1                 # Build & run all 9 CTest suites
+.\test.ps1                 # Build & run all 16 CTest suites
 .\test.ps1 -Filter rail    # Run a single suite
 .\test.ps1 -Verbose        # Detailed doctest output
 ```
-* **Result:** **9/9 suites passed, 3,703 assertions** in **~0.34 s** (`test_lock`, `test_time`, `test_gpio`, `test_signal`, `test_leds`, `test_sys`, `test_msgpack`, `test_bridge`, `test_rail` — including 1,000-frame fuzz, 8-bit sequence wraparound, and CRC fault injection).
+* **Result:** **16/16 suites passed, 4,285 assertions** in **~0.79 s** (`test_lock`, `test_time`, `test_gpio`, `test_signal`, `test_leds`, `test_sys`, `test_msgpack`, `test_bridge`, `test_rail`, `test_spi`, `test_i2c`, `test_uart`, `test_can`, `test_sai`, `test_pssi`, `test_task` — including 1,000-frame fuzz, 8-bit sequence wraparound, and CRC fault injection).
 
 ### Tier 2 — On-Target Hardware Verification Suite (`Tests/Hardware/`)
-Replaces `Src/` via `-DQNO_HW_TESTS=ON`, builds a full-system **1.61 MB dual-bank firmware image** (`78.4%` Flash spanning Bank 1 & Bank 2, `41.4%` SRAM), flashes the STM32U585, launches live Linux companion peers (`bridge_peer.py` + `rail_peer.py`), and exercises both processors end-to-end:
+Replaces `Src/` via `-DQNO_HW_TESTS=ON`, builds a full-system **1.69 MB dual-bank firmware image** (`82.7%` Flash spanning Bank 1 & Bank 2, `46.1%` SRAM), flashes the STM32U585, launches live Linux companion peers (`bridge_peer.py` + `rail_peer.py`), and exercises both processors end-to-end (running all worker tasks through `QNO::Task`):
 ```powershell
 .\test.ps1 -Hardware -Monitor
 ```
-* **Result:** **1,614 passed, 0 failed** in **8,430 ms** (`0 B` heap leak, `0` SPI3 CRC/length/DMA errors across 595 TX / 312 RX frames).
+* **Result:** **1,708 passed, 0 failed** (`0 B` heap leak, `0` SPI3 CRC/length/DMA errors across 595 TX / 312 RX frames, `0` FDCAN1 bus/protocol errors).
 
 ### Measured Hardware Benchmarks (STM32U585 @ 160 MHz ↔ UNO Q ARM64 Linux)
 
 | Subsystem / Workload | Measured Result |
 | :--- | :--- |
-| **`QNO::Bridge` Sync RPC (`LPUART1`, 115200 baud)** | ~5.56 ms avg RTT (50 calls in 278 ms) |
-| **`QNO::Rail` Sync RPC (`SPI3`, 12 MHz GPDMA1)** | **~1.78 ms avg RTT** (50 calls in 88 ms — **3.1× faster**) |
-| **`QNO::Rail` Bank-2 Flash → Linux SHA-256 Stream** | 64 × 1 KB multi-chunk blobs in 312 ms (~205 KB/s w/ per-KB RPC verify) |
+| **`QNO::Bridge` Sync RPC (`LPUART1`, 115200 baud)** | ~5.54 ms avg RTT (50 calls in 277 ms) |
+| **`QNO::Rail` Sync RPC (`SPI3`, 12 MHz GPDMA1)** | **~1.76 ms avg RTT** (50 calls in 87 ms — **3.1× faster**) |
+| **`QNO::Rail` Bank-2 Flash → Linux SHA-256 Stream** | 64 × 1 KB multi-chunk blobs in 311 ms (~205 KB/s w/ per-KB RPC verify) |
+| **`QNO::CAN` 2-Task Classic + CAN-FD (`32 B @ 4M BRS`)** | **64 mixed frames in 10.5 ms** (80 MHz `FDCAN1` loopback, 0 drops, 0 errors) |
 | **Dual-Bus Concurrent Load (9 active contexts)** | 5 STM32 tasks + `qno_bridge` + `qno_rail` + 6.7 kHz BAM ISR + 3 Linux threads in 278 ms (0 errors, 0 B leak) |
 | **Hardware SHA-256 (`HASH` peripheral, 512 KB Flash)** | **20.3 MB/s** (25.8 ms vs 658 ms SW on 256 KB — **49× speedup**) |
 | **Hardware CRC-32 (`CRC` peripheral, 512 KB Flash)** | 50.7 ms vs 609 ms SW (**12× speedup**) |
@@ -470,6 +555,8 @@ Replaces `Src/` via `-DQNO_HW_TESTS=ON`, builds a full-system **1.61 MB dual-ban
   * `/dev/ttyHS1` (`LPUART1`) is owned by `arduino-router.service` when `QNO::Bridge` is active.
   * `/dev/spidev0.0` (`SPI3`) is owned exclusively by `qno-raild.service` — user processes connect via `/run/qno-rail/rail.sock`, never by opening `spidev0.0` directly.
 * **Slot Size Parity:** If you change `QNO_RAIL_SLOT_SIZE` in `QNO/Inc/qno_config.hpp`, update `SLOT_SIZE` in `Linux/protocol/rail_protocol.hpp` to match and re-run `.\Linux\deploy.ps1`.
-* **Interrupt Priority Ceiling:** Any ISR calling FreeRTOS `FromISR` APIs (including `QNO::GPIO` EXTI callbacks, `LPUART1`, `SPI3`, and `GPDMA1` channels) must have an NVIC priority numerically `>= configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY` (`5`).
+* **Interrupt Priority Ceiling:** Any ISR calling FreeRTOS `FromISR` APIs (including `QNO::GPIO` EXTI callbacks, `LPUART1`, `USART1`, `SPI2`/`SPI3`, `I2C2`/`I2C4`, `FDCAN1`, `SAI1`, `PSSI`, and all `GPDMA1` channels) must have an NVIC priority numerically `>= configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY` (`5`; CubeMX configures all peripheral/DMA IRQs at priority `6`).
+* **CMSIS Peripheral Macro Safety:** Because STM32U5 CMSIS headers define preprocessor macros like `PSSI`, `I2C2`, and `I2C4`, the QNO wrappers intentionally use `QNO::Pssi` and `QNO::I2C::Bus::BUS2` / `BUS4` so headers compile cleanly alongside STM32 HAL.
+* **Async DMA Buffer Lifetime:** For all `*Async()` bus APIs (`QNO::SPI`, `QNO::I2C`, `QNO::UART`, `QNO::Pssi`) and `QNO::SAI::startStream()`, caller-provided buffers must stay alive (static or task-owned) until the completion callback fires or `waitDone()` / `stopStream()` returns.
 * **`GPIOF` Matrix Safety:** The 8×13 Charlieplexed LED matrix shares `GPIOF` (`PF0..PF10`). `QNO::LED` preserves `PF11..PF15` atomically during matrix refreshes — avoid modifying `PF0..PF10` directly while the matrix scanner is running.
 * **STM32CubeMX Regeneration:** All custom boot hooks and IRQ forwarders live inside `/* USER CODE BEGIN */` / `/* USER CODE END */` blocks in `Core/`, so regenerating from `QNO-OS.ioc` preserves QNO-OS integration.
