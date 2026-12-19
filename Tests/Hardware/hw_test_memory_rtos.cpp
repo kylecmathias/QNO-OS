@@ -15,6 +15,7 @@
 
 #include "qno_lock.hpp"
 #include "qno_sys.hpp"
+#include "qno_task.hpp"
 #include "qno_time.hpp"
 
 namespace {
@@ -23,50 +24,35 @@ namespace {
     alignas(8) uint32_t g_sram_arena[ARENA_WORDS]{};
 
     //priority inheritance test state
-    inline constexpr size_t PI_STACK = 1024U / sizeof(StackType_t);
-    StaticTask_t g_pi_low_tcb{};
-    StaticTask_t g_pi_high_tcb{};
-    StackType_t g_pi_low_stack[PI_STACK]{};
-    StackType_t g_pi_high_stack[PI_STACK]{};
-
     QNO::Mutex g_pi_mtx{};
     QNO::Semaphore g_pi_low_locked{};
-    QNO::Semaphore g_pi_done{};
     std::atomic<UBaseType_t> g_pi_observed_prio{0U};
     std::atomic<bool> g_pi_high_acquired{false};
 
     void piLowTask(void*) {
-        {
-            QNO::LockGuard g(g_pi_mtx);
-            g_pi_low_locked.post();
-            //spin briefly while High blocks on g_pi_mtx so FreeRTOS boosts our priority
-            const uint64_t t0 = QNO::Time::micros();
-            UBaseType_t peak = uxTaskPriorityGet(nullptr);
-            while ((QNO::Time::micros() - t0) < 4000ULL) {
-                const UBaseType_t cur = uxTaskPriorityGet(nullptr);
-                if (cur > peak) peak = cur;
-            }
-            g_pi_observed_prio.store(peak, std::memory_order_relaxed);
+        QNO::LockGuard g(g_pi_mtx);
+        g_pi_low_locked.post();
+        //spin briefly while High blocks on g_pi_mtx so FreeRTOS boosts our priority
+        const uint64_t t0 = QNO::Time::micros();
+        UBaseType_t peak = uxTaskPriorityGet(nullptr);
+        while ((QNO::Time::micros() - t0) < 4000ULL) {
+            const UBaseType_t cur = uxTaskPriorityGet(nullptr);
+            if (cur > peak) peak = cur;
         }
-        g_pi_done.post();
-        vTaskDelete(nullptr);
+        g_pi_observed_prio.store(peak, std::memory_order_relaxed);
     }
 
     void piHighTask(void*) {
         g_pi_low_locked.wait(1000);
-        {
-            QNO::LockGuard g(g_pi_mtx);
-            g_pi_high_acquired.store(static_cast<bool>(g), std::memory_order_relaxed);
-        }
-        g_pi_done.post();
-        vTaskDelete(nullptr);
+        QNO::LockGuard g(g_pi_mtx);
+        g_pi_high_acquired.store(static_cast<bool>(g), std::memory_order_relaxed);
     }
+
+    QNO::Task<1024> g_pi_low_task("pi_lo", piLowTask, QNO::TaskPriority::LOW);
+    QNO::Task<1024> g_pi_high_task("pi_hi", piHighTask, QNO::TaskPriority::HIGH);
 
     //12-task concurrent RTOS mesh state
     inline constexpr size_t MESH_TASKS = 12U;
-    inline constexpr size_t MESH_STACK = 1280U / sizeof(StackType_t);
-    StaticTask_t g_mesh_tcb[MESH_TASKS]{};
-    StackType_t g_mesh_stack[MESH_TASKS][MESH_STACK]{};
     TaskHandle_t g_mesh_handles[MESH_TASKS]{};
 
     StaticEventGroup_t g_ev_buf{};
@@ -83,12 +69,10 @@ namespace {
     uint32_t g_rec_shared_counter = 0U;
     uint32_t g_rec_depth_errors = 0U;
 
-    QNO::Semaphore g_mesh_done{};
     std::atomic<uint32_t> g_mesh_work[MESH_TASKS]{};
     std::atomic<size_t> g_mesh_hwm[MESH_TASKS]{};
     std::atomic<uint32_t> g_sb_consumed_sum{0U};
     std::atomic<uint32_t> g_sb_consumed_cnt{0U};
-    std::atomic<bool> g_sb_stop{false};
 
     //FreeRTOS software timers
     StaticTimer_t g_tmr_per_buf{};
@@ -117,9 +101,7 @@ namespace {
         }
         xEventGroupSetBits(g_ev, static_cast<EventBits_t>(1UL << idx));
         g_mesh_work[idx].store(sent, std::memory_order_relaxed);
-        g_mesh_hwm[idx].store(QNO::Sys::getCurrentTaskStackHighWaterMark(), std::memory_order_relaxed);
-        g_mesh_done.post();
-        vTaskDelete(nullptr);
+        g_mesh_hwm[idx].store(QNO::ThisTask::stackHighWaterMark(), std::memory_order_relaxed);
     }
 
     //tasks 4..7: Recursive mutex depth-8 stress workers
@@ -143,12 +125,10 @@ namespace {
                     xSemaphoreGiveRecursive(g_rec_mtx);
                 }
             }
-            if ((iter & 15U) == 0U) taskYIELD();
+            if ((iter & 15U) == 0U) QNO::ThisTask::yield();
         }
         g_mesh_work[idx].store(ops, std::memory_order_relaxed);
-        g_mesh_hwm[idx].store(QNO::Sys::getCurrentTaskStackHighWaterMark(), std::memory_order_relaxed);
-        g_mesh_done.post();
-        vTaskDelete(nullptr);
+        g_mesh_hwm[idx].store(QNO::ThisTask::stackHighWaterMark(), std::memory_order_relaxed);
     }
 
     //tasks 8..11: 4-node Task Notification token ring (passes 400 tokens around 8->9->10->11->8)
@@ -171,33 +151,41 @@ namespace {
             }
         }
         g_mesh_work[idx].store(hops, std::memory_order_relaxed);
-        g_mesh_hwm[idx].store(QNO::Sys::getCurrentTaskStackHighWaterMark(), std::memory_order_relaxed);
-        g_mesh_done.post();
-        vTaskDelete(nullptr);
+        g_mesh_hwm[idx].store(QNO::ThisTask::stackHighWaterMark(), std::memory_order_relaxed);
     }
 
     //helper consumer task for the StreamBuffer
-    StaticTask_t g_sb_cons_tcb{};
-    StackType_t g_sb_cons_stack[MESH_STACK]{};
-    QNO::Semaphore g_sb_cons_done{};
-
     void meshStreamConsumer(void*) {
         uint32_t val = 0U;
         uint32_t cnt = 0U;
         uint32_t sum = 0U;
         while (cnt < 512U) {
-            if (xStreamBufferReceive(g_sb, &val, sizeof(val), pdMS_TO_TICKS(500)) == sizeof(val)) {
+            if (xStreamBufferReceive(g_sb, &val, sizeof(val), pdMS_TO_TICKS(200)) == sizeof(val)) {
                 ++cnt;
                 sum += (val & 0xFFFFU);
-            } else if (g_sb_stop.load(std::memory_order_relaxed)) {
+            } else if (QNO::ThisTask::shouldStop()) {
                 break;
             }
         }
         g_sb_consumed_cnt.store(cnt, std::memory_order_relaxed);
         g_sb_consumed_sum.store(sum, std::memory_order_relaxed);
-        g_sb_cons_done.post();
-        vTaskDelete(nullptr);
     }
+
+    QNO::Task<1280> g_sb_cons_task("m_cons", meshStreamConsumer, QNO::TaskPriority::NORMAL);
+    QNO::Task<1280> g_mesh_tasks[MESH_TASKS] = {
+        QNO::Task<1280>("m_sp0", meshStreamProducer, QNO::TaskPriority::LOW),
+        QNO::Task<1280>("m_sp1", meshStreamProducer, QNO::TaskPriority::LOW),
+        QNO::Task<1280>("m_sp2", meshStreamProducer, QNO::TaskPriority::LOW),
+        QNO::Task<1280>("m_sp3", meshStreamProducer, QNO::TaskPriority::LOW),
+        QNO::Task<1280>("m_rm4", meshRecursiveWorker, QNO::TaskPriority::LOW),
+        QNO::Task<1280>("m_rm5", meshRecursiveWorker, QNO::TaskPriority::LOW),
+        QNO::Task<1280>("m_rm6", meshRecursiveWorker, QNO::TaskPriority::LOW),
+        QNO::Task<1280>("m_rm7", meshRecursiveWorker, QNO::TaskPriority::LOW),
+        QNO::Task<1280>("m_nr8", meshNotifyRingNode, QNO::TaskPriority::NORMAL),
+        QNO::Task<1280>("m_nr9", meshNotifyRingNode, QNO::TaskPriority::NORMAL),
+        QNO::Task<1280>("m_nr10", meshNotifyRingNode, QNO::TaskPriority::NORMAL),
+        QNO::Task<1280>("m_nr11", meshNotifyRingNode, QNO::TaskPriority::NORMAL)
+    };
 }
 
 namespace HwTest {
@@ -294,21 +282,19 @@ namespace HwTest {
         uint32_t pi_ok = 0U;
         for (int trial = 0; trial < 8; ++trial) {
             g_pi_low_locked.init(1U, 0U);
-            g_pi_done.init(2U, 0U);
             g_pi_observed_prio.store(0U, std::memory_order_relaxed);
             g_pi_high_acquired.store(false, std::memory_order_relaxed);
 
-            //create High first so it immediately blocks on g_pi_low_locked before Low runs
-            const TaskHandle_t th = xTaskCreateStatic(piHighTask, "pi_hi", PI_STACK, nullptr, tskIDLE_PRIORITY + 3U, g_pi_high_stack, &g_pi_high_tcb);
-            const TaskHandle_t tl = xTaskCreateStatic(piLowTask, "pi_lo", PI_STACK, nullptr, tskIDLE_PRIORITY + 1U, g_pi_low_stack, &g_pi_low_tcb);
-            const bool done_ok = (tl != nullptr && th != nullptr) && g_pi_done.wait(1000) && g_pi_done.wait(1000);
+            //start High first so it immediately blocks on g_pi_low_locked before Low runs
+            const bool sh = g_pi_high_task.start();
+            const bool sl = g_pi_low_task.start();
+            const bool done_ok = sh && sl && g_pi_low_task.join(1000) && g_pi_high_task.join(1000);
             const bool boosted = (g_pi_observed_prio.load(std::memory_order_relaxed) == (tskIDLE_PRIORITY + 3U));
             const bool acq = g_pi_high_acquired.load(std::memory_order_relaxed);
             checkQuiet(done_ok && boosted, "QNO::Mutex boosted Low task prio 1 -> prio 3 via Priority Inheritance");
             checkQuiet(done_ok && acq, "High task acquired mutex immediately after boosted Low release");
             if (done_ok && boosted) ++pi_ok;
             if (done_ok && acq) ++pi_ok;
-            vTaskDelay(pdMS_TO_TICKS(2));
         }
         summaryCheck(pi_ok == 16U, pi_ok, 16U, "FreeRTOS Mutex Priority Inheritance verified (8 trials)");
 
@@ -320,9 +306,6 @@ namespace HwTest {
         g_rec_mtx = xSemaphoreCreateRecursiveMutexStatic(&g_rec_buf);
         g_rec_shared_counter = 0U;
         g_rec_depth_errors = 0U;
-        g_mesh_done.init(MESH_TASKS, 0U);
-        g_sb_cons_done.init(1U, 0U);
-        g_sb_stop.store(false, std::memory_order_relaxed);
         g_tmr_per_hits.store(0U, std::memory_order_relaxed);
         g_tmr_one_hits.store(0U, std::memory_order_relaxed);
 
@@ -338,19 +321,12 @@ namespace HwTest {
         xTimerStart(tmr_per, pdMS_TO_TICKS(100));
         xTimerStart(tmr_one, pdMS_TO_TICKS(100));
 
-        //launch stream consumer + all 12 mesh tasks
-        xTaskCreateStatic(meshStreamConsumer, "m_cons", MESH_STACK, nullptr, tskIDLE_PRIORITY + 2U, g_sb_cons_stack, &g_sb_cons_tcb);
-        for (size_t i = 0U; i < 4U; ++i) {
-            char nm[12]; std::snprintf(nm, sizeof(nm), "m_sp%u", static_cast<unsigned>(i));
-            g_mesh_handles[i] = xTaskCreateStatic(meshStreamProducer, nm, MESH_STACK, reinterpret_cast<void*>(static_cast<uintptr_t>(i)), tskIDLE_PRIORITY + 1U, g_mesh_stack[i], &g_mesh_tcb[i]);
-        }
-        for (size_t i = 4U; i < 8U; ++i) {
-            char nm[12]; std::snprintf(nm, sizeof(nm), "m_rm%u", static_cast<unsigned>(i));
-            g_mesh_handles[i] = xTaskCreateStatic(meshRecursiveWorker, nm, MESH_STACK, reinterpret_cast<void*>(static_cast<uintptr_t>(i)), tskIDLE_PRIORITY + 1U, g_mesh_stack[i], &g_mesh_tcb[i]);
-        }
-        for (size_t i = 8U; i < 12U; ++i) {
-            char nm[12]; std::snprintf(nm, sizeof(nm), "m_nr%u", static_cast<unsigned>(i));
-            g_mesh_handles[i] = xTaskCreateStatic(meshNotifyRingNode, nm, MESH_STACK, reinterpret_cast<void*>(static_cast<uintptr_t>(i)), tskIDLE_PRIORITY + 2U, g_mesh_stack[i], &g_mesh_tcb[i]);
+        //launch stream consumer + all 12 mesh tasks via QNO::Task
+        g_sb_cons_task.start();
+        for (size_t i = 0U; i < MESH_TASKS; ++i) {
+            if (g_mesh_tasks[i].start(reinterpret_cast<void*>(static_cast<uintptr_t>(i)))) {
+                g_mesh_handles[i] = g_mesh_tasks[i].nativeHandle();
+            }
         }
         //release notification ring and inject token count = 400 (100 hops per node across 4 nodes)
         xEventGroupSetBits(g_ev, (1UL << 8U));
@@ -359,10 +335,9 @@ namespace HwTest {
         uint32_t mesh_ok = 0U;
         uint32_t joined = 0U;
         for (size_t i = 0U; i < MESH_TASKS; ++i) {
-            if (g_mesh_done.wait(3000)) ++joined;
+            if (g_mesh_tasks[i].join(3000)) ++joined;
         }
-        g_sb_stop.store(true, std::memory_order_relaxed);
-        const bool cons_joined = g_sb_cons_done.wait(2000);
+        const bool cons_joined = g_sb_cons_task.stop(2000);
         //ensure periodic timer ran for at least 75 ms total
         while ((QNO::Time::micros() - mesh_t0) < 75000ULL) {
             vTaskDelay(pdMS_TO_TICKS(5));

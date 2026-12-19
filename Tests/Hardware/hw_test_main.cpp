@@ -159,6 +159,7 @@ void app_setup() {
 
     HwTest::runSysAndTimeTests();
     HwTest::runRtosAndGpioTests();
+    HwTest::runTaskAndBusTests();
     HwTest::runSignalTests();
     HwTest::runLedIntegrityTests();
     HwTest::runBridgeTests();

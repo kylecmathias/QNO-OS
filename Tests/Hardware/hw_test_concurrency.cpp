@@ -16,6 +16,7 @@
 #include "qno_lock.hpp"
 #include "qno_rail.hpp"
 #include "qno_sys.hpp"
+#include "qno_task.hpp"
 #include "qno_time.hpp"
 
 #include "stm32u5xx_hal.h"
@@ -70,7 +71,6 @@ namespace {
     // =========================================================================
     inline constexpr size_t PIPE_CAP = 32U;
     inline constexpr uint32_t PIPE_ITEMS = 1500U;
-    inline constexpr size_t PIPE_STACK = 1536U / sizeof(StackType_t);
 
     struct PipeItem {
         uint32_t id;
@@ -124,12 +124,8 @@ namespace {
     BoundedQueue g_q_b{};
     QNO::Mutex g_hier_m[3]{};
     uint32_t g_hier_state[3]{};
-    QNO::Semaphore g_pipe_done{};
     std::atomic<uint32_t> g_pipe_errors{0U};
     std::atomic<uint32_t> g_pipe_final_hash{0U};
-
-    StaticTask_t g_pipe_tcb[4]{};
-    StackType_t g_pipe_stack[4][PIPE_STACK]{};
 
     void pipeProducerTask(void* pv) {
         const uint32_t lane = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pv));
@@ -152,8 +148,6 @@ namespace {
                 break;
             }
         }
-        g_pipe_done.post();
-        vTaskDelete(nullptr);
     }
 
     void pipeTransformerTask(void*) {
@@ -176,8 +170,6 @@ namespace {
                 break;
             }
         }
-        g_pipe_done.post();
-        vTaskDelete(nullptr);
     }
 
     void pipeVerifierTask(void*) {
@@ -201,9 +193,12 @@ namespace {
             g_pipe_errors.fetch_add(1U, std::memory_order_relaxed);
         }
         g_pipe_final_hash.store(xor_acc, std::memory_order_relaxed);
-        g_pipe_done.post();
-        vTaskDelete(nullptr);
     }
+
+    QNO::Task<1536> g_pipe_t0("p_prod0", pipeProducerTask, QNO::TaskPriority::IDLE);
+    QNO::Task<1536> g_pipe_t1("p_prod1", pipeProducerTask, QNO::TaskPriority::IDLE);
+    QNO::Task<1536> g_pipe_t2("p_xform", pipeTransformerTask, QNO::TaskPriority::IDLE);
+    QNO::Task<1536> g_pipe_t3("p_verif", pipeVerifierTask, QNO::TaskPriority::IDLE);
 
     // =========================================================================
     //  Stage 2: Figure-8 Cross-Bus Relay Handlers (LPUART1 <-> SPI3)
@@ -219,20 +214,6 @@ namespace {
     // =========================================================================
     //  Stage 3: 9-Context Concurrent Full-System Load Test
     // =========================================================================
-    inline constexpr size_t STORM_STACK_BIG = 2048U / sizeof(StackType_t);
-    inline constexpr size_t STORM_STACK_MED = 1536U / sizeof(StackType_t);
-
-    StaticTask_t g_storm_tcb[5]{};
-    StackType_t g_storm_s0[STORM_STACK_BIG]{};
-    StackType_t g_storm_s1[STORM_STACK_BIG]{};
-    StackType_t g_storm_s2[STORM_STACK_MED]{};
-    StackType_t g_storm_s3[STORM_STACK_MED]{};
-    StackType_t g_storm_s4[STORM_STACK_BIG]{};
-
-    QNO::Semaphore g_storm_done{};
-    std::atomic<bool> g_storm_active{false};
-    std::atomic<bool> g_storm_echo_stop{false};
-
     std::atomic<uint32_t> g_storm_rail_ok{0U};
     std::atomic<uint32_t> g_storm_bridge_ok{0U};
     std::atomic<uint32_t> g_storm_led_ok{0U};
@@ -329,9 +310,7 @@ namespace {
         }
 
         g_storm_rail_ok.store(ok ? 1U : 0U, std::memory_order_relaxed);
-        g_storm_hwm[0].store(QNO::Sys::getCurrentTaskStackHighWaterMark(), std::memory_order_relaxed);
-        g_storm_done.post();
-        vTaskDelete(nullptr);
+        g_storm_hwm[0].store(QNO::ThisTask::stackHighWaterMark(), std::memory_order_relaxed);
     }
 
     //Task B: Concurrent LPUART1 Bridge hammering right alongside 12 MHz SPI3 Rail
@@ -352,9 +331,7 @@ namespace {
             }
         }
         g_storm_bridge_ok.store(ok ? 1U : 0U, std::memory_order_relaxed);
-        g_storm_hwm[1].store(QNO::Sys::getCurrentTaskStackHighWaterMark(), std::memory_order_relaxed);
-        g_storm_done.post();
-        vTaskDelete(nullptr);
+        g_storm_hwm[1].store(QNO::ThisTask::stackHighWaterMark(), std::memory_order_relaxed);
     }
 
     //Task C: Continuous 100 Hz 8x13 LED Matrix BAM + TIM8 RGB fade + GPIOF upper-pin watchdog
@@ -362,7 +339,7 @@ namespace {
         const uint32_t upper_before = GPIOF->MODER & ~0x003FFFFFU;
         bool ok = true;
         uint32_t frame = 0U;
-        while (g_storm_active.load(std::memory_order_relaxed)) {
+        while (!QNO::ThisTask::shouldStop()) {
             for (uint8_t r = 0U; r < QNO::LED::LED_MATRIX_ROWS; ++r) {
                 for (uint8_t c = 0U; c < QNO::LED::LED_MATRIX_COLS; ++c) {
                     const uint32_t v = ((frame * 11U + r * 31U + c * 19U) ^ (frame >> 1U)) & 0xFFU;
@@ -377,13 +354,11 @@ namespace {
             });
             if ((GPIOF->MODER & ~0x003FFFFFU) != upper_before) ok = false;
             ++frame;
-            vTaskDelay(pdMS_TO_TICKS(10));
+            QNO::ThisTask::sleep(10U);
         }
         if (frame < 10U) ok = false;
         g_storm_led_ok.store(ok ? 1U : 0U, std::memory_order_relaxed);
-        g_storm_hwm[2].store(QNO::Sys::getCurrentTaskStackHighWaterMark(), std::memory_order_relaxed);
-        g_storm_done.post();
-        vTaskDelete(nullptr);
+        g_storm_hwm[2].store(QNO::ThisTask::stackHighWaterMark(), std::memory_order_relaxed);
     }
 
     //Task D: 50,000 TIM2 micros() monotonicity + LSE RTC validity checks under full IRQ load
@@ -406,9 +381,7 @@ namespace {
             }
         }
         g_storm_time_ok.store(ok ? 1U : 0U, std::memory_order_relaxed);
-        g_storm_hwm[3].store(QNO::Sys::getCurrentTaskStackHighWaterMark(), std::memory_order_relaxed);
-        g_storm_done.post();
-        vTaskDelete(nullptr);
+        g_storm_hwm[3].store(QNO::ThisTask::stackHighWaterMark(), std::memory_order_relaxed);
     }
 
     //Task E: Services incoming MPU -> MCU Data transmit(), streaming 1 KB blobs, and DEFERRED RPC dispatch()
@@ -418,7 +391,7 @@ namespace {
         uint32_t cur_blob_hash = 0x811C9DC5U;
         size_t cur_blob_bytes = 0U;
 
-        while (!g_storm_echo_stop.load(std::memory_order_relaxed)) {
+        while (!QNO::ThisTask::shouldStop()) {
             //1. Pump DEFERRED RPC calls (MCU_FN_CHAOS_DEF)
             QNO::Rail::dispatchAll();
 
@@ -463,10 +436,14 @@ namespace {
         g_ep_chaos.close();
         g_ep_blob_rx.close();
         g_storm_echo_ok.store(ok ? 1U : 0U, std::memory_order_relaxed);
-        g_storm_hwm[4].store(QNO::Sys::getCurrentTaskStackHighWaterMark(), std::memory_order_relaxed);
-        g_storm_done.post();
-        vTaskDelete(nullptr);
+        g_storm_hwm[4].store(QNO::ThisTask::stackHighWaterMark(), std::memory_order_relaxed);
     }
+
+    QNO::Task<2048> g_storm_t0("st_rail", stormRailTask, QNO::TaskPriority::IDLE);
+    QNO::Task<2048> g_storm_t1("st_brdg", stormBridgeTask, QNO::TaskPriority::IDLE);
+    QNO::Task<1536> g_storm_t2("st_led", stormLedDspTask, QNO::TaskPriority::IDLE);
+    QNO::Task<1536> g_storm_t3("st_time", stormTimeTask, QNO::TaskPriority::IDLE);
+    QNO::Task<2048> g_storm_t4("st_echo", stormMpuResponderTask, QNO::TaskPriority::IDLE);
 }
 
 namespace HwTest {
@@ -479,20 +456,16 @@ namespace HwTest {
             g_q_b.init();
             for (auto& m : g_hier_m) m.init();
             g_hier_state[0] = g_hier_state[1] = g_hier_state[2] = 0U;
-            g_pipe_done.init(4U, 0U);
             g_pipe_errors.store(0U, std::memory_order_relaxed);
             g_pipe_final_hash.store(0U, std::memory_order_relaxed);
 
             const uint64_t t0 = QNO::Time::micros();
-            xTaskCreateStatic(pipeProducerTask, "p_prod0", PIPE_STACK, reinterpret_cast<void*>(0U), MAIN_PRIORITY, g_pipe_stack[0], &g_pipe_tcb[0]);
-            xTaskCreateStatic(pipeProducerTask, "p_prod1", PIPE_STACK, reinterpret_cast<void*>(1U), MAIN_PRIORITY, g_pipe_stack[1], &g_pipe_tcb[1]);
-            xTaskCreateStatic(pipeTransformerTask, "p_xform", PIPE_STACK, nullptr, MAIN_PRIORITY, g_pipe_stack[2], &g_pipe_tcb[2]);
-            xTaskCreateStatic(pipeVerifierTask, "p_verif", PIPE_STACK, nullptr, MAIN_PRIORITY, g_pipe_stack[3], &g_pipe_tcb[3]);
+            g_pipe_t0.start(reinterpret_cast<void*>(0U));
+            g_pipe_t1.start(reinterpret_cast<void*>(1U));
+            g_pipe_t2.start();
+            g_pipe_t3.start();
 
-            bool joined = true;
-            for (int i = 0; i < 4; ++i) {
-                if (!g_pipe_done.wait(4000)) joined = false;
-            }
+            const bool joined = g_pipe_t0.join(4000) && g_pipe_t1.join(4000) && g_pipe_t2.join(4000) && g_pipe_t3.join(4000);
             const uint64_t dt_us = QNO::Time::micros() - t0;
             const bool hier_ok = (g_hier_state[2] == g_hier_state[0] + g_hier_state[1]) && (g_hier_state[0] > 0U);
             std::printf("  Stage 1: 1,500-item 4-task FNV-1a/CRC-16 pipeline took %lu ms (xor=0x%08lX)\r\n",
@@ -561,23 +534,19 @@ namespace HwTest {
             QNO::Rail::bind(MCU_FN_CHAOS_DEF, mcuChaosDeferred, QNO::Rail::DispatchMode::DEFERRED);
             QNO::Rail::bind(MCU_FN_GET_RX_BLOB_HASH, mcuGetRxBlobHash, QNO::Rail::DispatchMode::IMMEDIATE);
 
-            g_storm_done.init(5U, 0U);
-            g_storm_active.store(true, std::memory_order_relaxed);
-            g_storm_echo_stop.store(false, std::memory_order_relaxed);
-
             const uint64_t t0 = QNO::Time::millis();
 
             //Start STM32 responder task first, then trigger 3-thread Linux load, then start remaining 4 STM32 worker tasks
-            xTaskCreateStatic(stormMpuResponderTask, "st_echo", STORM_STACK_BIG, nullptr, MAIN_PRIORITY, g_storm_s4, &g_storm_tcb[4]);
-            vTaskDelay(pdMS_TO_TICKS(10));
+            g_storm_t4.start();
+            QNO::ThisTask::sleep(10U);
 
             uint8_t storm_started = 0U;
             const bool linux_launched = QNO::Rail::call(FN_START_STORM, storm_started, 1500U) && storm_started == 1U;
 
-            xTaskCreateStatic(stormRailTask, "st_rail", STORM_STACK_BIG, nullptr, MAIN_PRIORITY, g_storm_s0, &g_storm_tcb[0]);
-            xTaskCreateStatic(stormBridgeTask, "st_brdg", STORM_STACK_BIG, nullptr, MAIN_PRIORITY, g_storm_s1, &g_storm_tcb[1]);
-            xTaskCreateStatic(stormLedDspTask, "st_led", STORM_STACK_MED, nullptr, MAIN_PRIORITY, g_storm_s2, &g_storm_tcb[2]);
-            xTaskCreateStatic(stormTimeTask, "st_time", STORM_STACK_MED, nullptr, MAIN_PRIORITY, g_storm_s3, &g_storm_tcb[3]);
+            g_storm_t0.start();
+            g_storm_t1.start();
+            g_storm_t2.start();
+            g_storm_t3.start();
 
             //While all 5 worker tasks + 3 Linux threads run concurrently, main_task runs heap fragmentation stress
             bool heap_frag_ok = true;
@@ -598,22 +567,15 @@ namespace HwTest {
                 vPortFree(p1);
                 vPortFree(p3);
                 vPortFree(p4);
-                vTaskDelay(pdMS_TO_TICKS(8));
+                QNO::ThisTask::sleep(8U);
             }
 
-            //Wait for Rail, Bridge, and Time storm tasks (3 tasks) to finish
-            //Note: LED task stops once g_storm_active=false; Echo task stops after Linux storm completes
+            //Wait for Linux storm to finish, then stop LED/Echo loops and join one-shot workers
             StormResult linux_res{};
             const bool linux_done = linux_launched && QNO::Rail::call(FN_GET_STORM_RESULT, linux_res, 10000U);
 
-            //Signal LED and Echo tasks to wrap up cleanly
-            g_storm_active.store(false, std::memory_order_relaxed);
-            g_storm_echo_stop.store(true, std::memory_order_relaxed);
-
-            bool all_joined = true;
-            for (int i = 0; i < 5; ++i) {
-                if (!g_storm_done.wait(8000)) all_joined = false;
-            }
+            const bool all_joined = g_storm_t2.stop(2000) && g_storm_t4.stop(2000) &&
+                                    g_storm_t0.join(8000) && g_storm_t1.join(8000) && g_storm_t3.join(8000);
             const uint64_t storm_ms = QNO::Time::millis() - t0;
 
             QNO::Rail::unbind(MCU_FN_CHAOS_HASH);

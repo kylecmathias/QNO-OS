@@ -10,6 +10,7 @@
 #include "qno_config.hpp"
 #include "qno_gpio.hpp"
 #include "qno_lock.hpp"
+#include "qno_task.hpp"
 #include "qno_time.hpp"
 
 #include "stm32u5xx_hal.h"
@@ -22,7 +23,6 @@ namespace {
 
     // Shared 3-task contention state
     QNO::Mutex stress_mtx{};
-    QNO::Semaphore workers_done{};
     uint32_t inv_a = 0U;
     uint32_t inv_b = INVARIANT_SUM;
     std::atomic<bool> invariant_ok{true};
@@ -30,7 +30,6 @@ namespace {
     // Timeout test state
     QNO::Mutex timeout_mtx{};
     QNO::Semaphore holder_ready{};
-    QNO::Semaphore holder_done{};
 
     // Producer-consumer ring buffer state
     uint32_t ring_buf[RING_CAP]{};
@@ -38,13 +37,6 @@ namespace {
     uint32_t ring_tail = 0U;
     QNO::Semaphore sem_empty{};
     QNO::Semaphore sem_filled{};
-    QNO::Semaphore prod_done{};
-
-    // Static worker task allocations (reused sequentially across sub-tests)
-    StaticTask_t worker1_tcb{};
-    StackType_t worker1_stack[TASK_STACK_DEPTH]{};
-    StaticTask_t worker2_tcb{};
-    StackType_t worker2_stack[TASK_STACK_DEPTH]{};
 
     void contentionWorker(void*) {
         for (uint32_t i = 0U; i < CONTENTION_ITERS; ++i) {
@@ -63,18 +55,12 @@ namespace {
                 invariant_ok.store(false, std::memory_order_relaxed);
             }
         }
-        workers_done.post();
-        vTaskDelete(nullptr);
     }
 
     void mutexHolderWorker(void*) {
-        {
-            QNO::LockGuard guard(timeout_mtx);
-            holder_ready.post();
-            vTaskDelay(pdMS_TO_TICKS(35));
-        } // release guard BEFORE vTaskDelete(nullptr) (which never returns!)
-        holder_done.post();
-        vTaskDelete(nullptr);
+        QNO::LockGuard guard(timeout_mtx);
+        holder_ready.post();
+        QNO::ThisTask::sleep(35U);
     }
 
     void producerWorker(void*) {
@@ -85,9 +71,12 @@ namespace {
                 sem_filled.post();
             }
         }
-        prod_done.post();
-        vTaskDelete(nullptr);
     }
+
+    QNO::Task<> worker1_task("mtx_w1", contentionWorker, QNO::TaskPriority::IDLE);
+    QNO::Task<> worker2_task("mtx_w2", contentionWorker, QNO::TaskPriority::IDLE);
+    QNO::Task<> holder_task("mtx_hold", mutexHolderWorker, QNO::TaskPriority::LOW);
+    QNO::Task<> producer_task("pipe_prod", producerWorker, QNO::TaskPriority::IDLE);
 
     struct ExtiTestCtx {
         QNO::Semaphore* sem;
@@ -107,14 +96,13 @@ namespace HwTest {
 
         // 1. 3-task preemptive mutex invariant stress
         stress_mtx.init();
-        workers_done.init(2U, 0U);
         inv_a = 0U;
         inv_b = INVARIANT_SUM;
         invariant_ok.store(true, std::memory_order_relaxed);
 
-        TaskHandle_t w1 = xTaskCreateStatic(contentionWorker, "mtx_w1", TASK_STACK_DEPTH, nullptr, MAIN_PRIORITY, worker1_stack, &worker1_tcb);
-        TaskHandle_t w2 = xTaskCreateStatic(contentionWorker, "mtx_w2", TASK_STACK_DEPTH, nullptr, MAIN_PRIORITY, worker2_stack, &worker2_tcb);
-        check(w1 != nullptr && w2 != nullptr, "Created 2 static contention worker tasks");
+        const bool w1 = worker1_task.start();
+        const bool w2 = worker2_task.start();
+        check(w1 && w2, "Created 2 static contention worker tasks");
 
         for (uint32_t i = 0U; i < CONTENTION_ITERS; ++i) {
             QNO::LockGuard guard(stress_mtx);
@@ -127,18 +115,16 @@ namespace HwTest {
             }
         }
 
-        const bool w_done = workers_done.wait(2000) && workers_done.wait(2000);
+        const bool w_done = worker1_task.join(2000) && worker2_task.join(2000);
         check(w_done, "Both contention workers completed");
         check(invariant_ok.load() && inv_a == (CONTENTION_ITERS * 3U) && (inv_a + inv_b) == INVARIANT_SUM,
               "9,000 concurrent critical sections preserved invariant without torn reads");
-        vTaskDelay(pdMS_TO_TICKS(5)); // allow idle task to reap deleted static workers cleanly
 
         // 2. Mutex timeout accuracy verified via TIM2
         timeout_mtx.init();
         holder_ready.init(1U, 0U);
-        holder_done.init(1U, 0U);
 
-        xTaskCreateStatic(mutexHolderWorker, "mtx_hold", TASK_STACK_DEPTH, nullptr, MAIN_PRIORITY + 1U, worker1_stack, &worker1_tcb);
+        holder_task.start();
         check(holder_ready.wait(200), "Holder task acquired mutex");
 
         const uint64_t t_start = QNO::Time::micros();
@@ -152,17 +138,15 @@ namespace HwTest {
         if (acquired_after) {
             timeout_mtx.unlock();
         }
-        check(acquired_after && holder_done.wait(100), "Mutex acquired cleanly once holder released");
-        vTaskDelay(pdMS_TO_TICKS(5));
+        check(acquired_after && holder_task.join(100), "Mutex acquired cleanly once holder released");
 
         // 3. Producer-consumer ring buffer with counting semaphores
         ring_head = 0U;
         ring_tail = 0U;
         sem_empty.init(RING_CAP, RING_CAP);
         sem_filled.init(RING_CAP, 0U);
-        prod_done.init(1U, 0U);
 
-        xTaskCreateStatic(producerWorker, "pipe_prod", TASK_STACK_DEPTH, nullptr, MAIN_PRIORITY, worker1_stack, &worker1_tcb);
+        producer_task.start();
 
         bool fifo_ok = true;
         uint32_t received = 0U;
@@ -179,9 +163,8 @@ namespace HwTest {
             }
             ++received;
         }
-        check(fifo_ok && received == PIPE_ITEMS && prod_done.wait(200),
+        check(fifo_ok && received == PIPE_ITEMS && producer_task.join(200),
               "64-item counting-semaphore producer/consumer ring buffer verified");
-        vTaskDelay(pdMS_TO_TICKS(5));
 
         // ---- QNO::GPIO + Hardware EXTI ----
         section("QNO::GPIO (Pad Readback Loopback + Live NVIC EXTI2 -> postFromISR Wakeup)");

@@ -16,6 +16,7 @@
 #include "qno_lock.hpp"
 #include "qno_msgpack.hpp"
 #include "qno_signal.hpp"
+#include "qno_task.hpp"
 #include "qno_time.hpp"
 
 namespace {
@@ -54,10 +55,6 @@ namespace {
     }
 
     // ---- Multi-task concurrent Bridge::call() stress workers ----
-    inline constexpr size_t BRIDGE_WORKER_STACK = 2048U / sizeof(StackType_t);
-    StaticTask_t g_bw_tcb[2]{};
-    StackType_t g_bw_stack[2][BRIDGE_WORKER_STACK]{};
-    QNO::Semaphore g_bw_done{};
     std::atomic<uint32_t> g_bw_ok{0U};
 
     struct BridgeWorkerArg {
@@ -80,9 +77,10 @@ namespace {
         if (all_ok) {
             g_bw_ok.fetch_add(1U, std::memory_order_relaxed);
         }
-        g_bw_done.post();
-        vTaskDelete(nullptr);
     }
+
+    QNO::Task<2048> g_bw_task0("br_w0", bridgeConcurrentWorker, QNO::TaskPriority::IDLE);
+    QNO::Task<2048> g_bw_task1("br_w1", bridgeConcurrentWorker, QNO::TaskPriority::IDLE);
 }
 
 namespace HwTest {
@@ -231,20 +229,14 @@ namespace HwTest {
 
         // 6. Multi-task FreeRTOS concurrent Bridge::call() contention (2 tasks x 20 calls = 40 calls)
         {
-            g_bw_done.init(2U, 0U);
             g_bw_ok.store(0U, std::memory_order_relaxed);
             g_bw_args[0] = { .base = 10000U, .count = 20U };
             g_bw_args[1] = { .base = 20000U, .count = 20U };
 
-            TaskHandle_t h0 = xTaskCreateStatic(
-                bridgeConcurrentWorker, "br_w0", BRIDGE_WORKER_STACK,
-                &g_bw_args[0], MAIN_PRIORITY, g_bw_stack[0], &g_bw_tcb[0]);
-            TaskHandle_t h1 = xTaskCreateStatic(
-                bridgeConcurrentWorker, "br_w1", BRIDGE_WORKER_STACK,
-                &g_bw_args[1], MAIN_PRIORITY, g_bw_stack[1], &g_bw_tcb[1]);
-
-            const bool w0_done = (h0 != nullptr) && g_bw_done.wait(4000);
-            const bool w1_done = (h1 != nullptr) && g_bw_done.wait(4000);
+            const bool s0 = g_bw_task0.start(&g_bw_args[0]);
+            const bool s1 = g_bw_task1.start(&g_bw_args[1]);
+            const bool w0_done = s0 && g_bw_task0.join(4000);
+            const bool w1_done = s1 && g_bw_task1.join(4000);
             check(w0_done && w1_done && g_bw_ok.load(std::memory_order_relaxed) == 2U,
                   "2 concurrent FreeRTOS tasks completed 40 interleaved RPCs without cross-talk");
         }

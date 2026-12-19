@@ -17,6 +17,7 @@
 #include "qno_lock.hpp"
 #include "qno_msgpack.hpp"
 #include "qno_rail.hpp"
+#include "qno_task.hpp"
 #include "qno_time.hpp"
 
 #include "stm32u5xx_hal.h"
@@ -66,20 +67,13 @@ namespace {
     }
 
     //static dispatcher task for the 16 DEFERRED vtable slots
-    inline constexpr size_t APOC_DISP_STACK = 1024U / sizeof(StackType_t);
-    StaticTask_t g_apoc_disp_tcb{};
-    StackType_t g_apoc_disp_stack[APOC_DISP_STACK]{};
-    std::atomic<bool> g_apoc_disp_run{false};
-    QNO::Semaphore g_apoc_disp_done{};
-
     void apocDeferredDispatcher(void*) {
-        while (g_apoc_disp_run.load(std::memory_order_relaxed)) {
+        while (!QNO::ThisTask::shouldStop()) {
             QNO::Rail::dispatchAll();
-            vTaskDelay(pdMS_TO_TICKS(1));
+            QNO::ThisTask::sleep(1U);
         }
-        g_apoc_disp_done.post();
-        vTaskDelete(nullptr);
     }
+    QNO::Task<1024> g_apoc_disp_task("apoc_dsp", apocDeferredDispatcher, QNO::TaskPriority::NORMAL);
 
     //8 simultaneous static Endpoints for multi-PID demux testing (kept static off task stack)
     QNO::Rail::Endpoint g_fanout_eps[8]{};
@@ -191,15 +185,11 @@ namespace HwTest {
         // 3. 32-Slot QNO::Rail VTable Saturation (fn_ids 32..63: 16 IMMEDIATE + 16 DEFERRED = 64 sub-cases)
         for (size_t i = 0U; i < 32U; ++i) g_vt_hits[i].store(0U, std::memory_order_relaxed);
         bindAll32Slots(std::make_index_sequence<32>{});
-        g_apoc_disp_done.init(1U, 0U);
-        g_apoc_disp_run.store(true, std::memory_order_relaxed);
-        xTaskCreateStatic(apocDeferredDispatcher, "apoc_dsp", APOC_DISP_STACK, nullptr,
-                          tskIDLE_PRIORITY + 2U, g_apoc_disp_stack, &g_apoc_disp_tcb);
+        g_apoc_disp_task.start();
 
         uint32_t mask = 0U;
         const bool sweep_ok = QNO::Rail::call(FN_SWEEP_VTABLE32, mask, 8000);
-        g_apoc_disp_run.store(false, std::memory_order_relaxed);
-        g_apoc_disp_done.wait(1000);
+        g_apoc_disp_task.stop(1000);
         unbindAll32Slots(std::make_index_sequence<32>{});
         if (!sweep_ok) mask = 0U;
 

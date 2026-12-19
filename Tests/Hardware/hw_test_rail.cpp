@@ -14,6 +14,7 @@
 #include "qno_lock.hpp"
 #include "qno_rail.hpp"
 #include "qno_signal.hpp"
+#include "qno_task.hpp"
 #include "qno_time.hpp"
 
 namespace {
@@ -85,20 +86,13 @@ namespace {
     }
 
     //helper task that pumps QNO::Rail::dispatchAll() while Linux invokes MCU_FN_DEFERRED
-    inline constexpr size_t DISPATCH_STACK = 1024U / sizeof(StackType_t);
-    StaticTask_t g_disp_tcb{};
-    StackType_t g_disp_stack[DISPATCH_STACK]{};
-    std::atomic<bool> g_disp_run{false};
-    QNO::Semaphore g_disp_done{};
-
     void deferredDispatchTask(void*) {
-        while (g_disp_run.load(std::memory_order_relaxed)) {
+        while (!QNO::ThisTask::shouldStop()) {
             QNO::Rail::dispatchAll();
-            vTaskDelay(pdMS_TO_TICKS(2));
+            QNO::ThisTask::sleep(2U);
         }
-        g_disp_done.post();
-        vTaskDelete(nullptr);
     }
+    QNO::Task<1024> g_disp_task("rail_disp", deferredDispatchTask, QNO::TaskPriority::IDLE);
 
     //static buffers so we keep main task stack lean
     uint8_t g_big_tx[600]{};
@@ -263,16 +257,13 @@ namespace HwTest {
                 QNO::Rail::bind(MCU_FN_TRIG_HIT, mcuTrigHit);
             check(bound_ok, "Bound 5 O(1) vtable RPC handlers (4 IMMEDIATE + 1 DEFERRED)");
 
-            g_disp_done.init(1U, 0U);
-            g_disp_run.store(true, std::memory_order_relaxed);
-            xTaskCreateStatic(deferredDispatchTask, "rail_disp", DISPATCH_STACK, nullptr, MAIN_PRIORITY, g_disp_stack, &g_disp_tcb);
+            g_disp_task.start();
 
             uint32_t mask = 0U;
             const bool driven = QNO::Rail::call(FN_DRIVE_MCU, mask, 8000U);
 
-            vTaskDelay(pdMS_TO_TICKS(30));
-            g_disp_run.store(false, std::memory_order_relaxed);
-            g_disp_done.wait(500);
+            QNO::ThisTask::sleep(30U);
+            g_disp_task.stop(500);
 
             std::printf("  Full-duplex MPU -> MCU Rail bitmask = 0x%02lX (expected 0xFF)\r\n",
                         static_cast<unsigned long>(mask));

@@ -510,6 +510,7 @@ struct FDCAN_HandleTypeDef {
 #define SAI_AUDIO_FREQUENCY_44K         44100U
 #define SAI_AUDIO_FREQUENCY_48K         48000U
 #define SAI_AUDIO_FREQUENCY_96K         96000U
+#define SAI_SLOTACTIVE_0                0x00000001U
 
 struct SAI_Block_TypeDef {
     uint32_t CR1 = 0;
@@ -520,9 +521,14 @@ struct SAI_InitTypeDef {
     uint32_t AudioFrequency = SAI_AUDIO_FREQUENCY_48K;
 };
 
+struct SAI_SlotInitTypeDef {
+    uint32_t SlotActive = SAI_SLOTACTIVE_0;
+};
+
 struct SAI_HandleTypeDef {
     SAI_Block_TypeDef* Instance = nullptr;
     SAI_InitTypeDef Init{};
+    SAI_SlotInitTypeDef SlotInit{};
     DMA_HandleTypeDef* hdmatx = nullptr;
     DMA_HandleTypeDef* hdmarx = nullptr;
 };

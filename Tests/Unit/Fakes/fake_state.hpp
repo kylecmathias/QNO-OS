@@ -50,6 +50,15 @@ struct FakeHW {
     bool throw_on_reset = true;
     BaseType_t scheduler_state = taskSCHEDULER_RUNNING;
     int tasks_created = 0;
+    int tasks_deleted = 0;
+    int tasks_suspended = 0;
+    int tasks_resumed = 0;
+    int task_yield_calls = 0;
+    uint32_t last_delay_ticks = 0U;
+    TaskHandle_t current_task_handle = nullptr;
+    TaskFunction_t last_task_fn = nullptr;
+    void* last_task_param = nullptr;
+    TaskHandle_t last_task_handle = nullptr;
     std::string current_task_name = "test_task";
     size_t free_heap_bytes = 65536U;
     size_t min_ever_heap_bytes = 32768U;
@@ -230,6 +239,7 @@ struct FakeHW {
     void triggerSaiFull(std::span<const uint8_t> samples);
     void triggerSaiError();
     void completePssiDma(bool ok = true);
+    void runLastTask();
     void clearLogs() {
         logs.clear();
         warnings.clear();

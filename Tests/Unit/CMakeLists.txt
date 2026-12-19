@@ -126,3 +126,9 @@ qno_add_test(test_pssi
     "${QNO_ROOT}/QNO/Src/qno_pssi.cpp"
     "${QNO_ROOT}/QNO/Src/qno_lock.cpp"
 )
+
+qno_add_test(test_task
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_task.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_task.cpp"
+    "${QNO_ROOT}/QNO/Src/qno_lock.cpp"
+)

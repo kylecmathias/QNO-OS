@@ -77,7 +77,7 @@ SPI_HandleTypeDef hspi3{ SPI3, {}, nullptr, nullptr };
 I2C_HandleTypeDef hi2c2{ I2C2, {}, &handle_GPDMA1_Channel11, &handle_GPDMA1_Channel10 };
 I2C_HandleTypeDef hi2c4{ I2C4, {}, &handle_GPDMA1_Channel13, &handle_GPDMA1_Channel12 };
 FDCAN_HandleTypeDef hfdcan1{ FDCAN1, {} };
-SAI_HandleTypeDef hsai_BlockA1{ SAI1_Block_A, {}, nullptr, nullptr };
+SAI_HandleTypeDef hsai_BlockA1{ SAI1_Block_A, {}, {}, nullptr, nullptr };
 PSSI_HandleTypeDef hpssi{ PSSI, {}, nullptr, &handle_GPDMA1_Channel15 };
 
 void FakeHW::reset() {
@@ -107,7 +107,7 @@ void FakeHW::reset() {
     hi2c2 = { I2C2, {}, &handle_GPDMA1_Channel11, &handle_GPDMA1_Channel10 };
     hi2c4 = { I2C4, {}, &handle_GPDMA1_Channel13, &handle_GPDMA1_Channel12 };
     hfdcan1 = { FDCAN1, {} };
-    hsai_BlockA1 = { SAI1_Block_A, {}, nullptr, nullptr };
+    hsai_BlockA1 = { SAI1_Block_A, {}, {}, nullptr, nullptr };
     hpssi = { PSSI, {}, nullptr, &handle_GPDMA1_Channel15 };
 }
 
@@ -300,6 +300,16 @@ void FakeHW::completePssiDma(bool ok) {
     ipsr = saved_ipsr;
 }
 
+void FakeHW::runLastTask() {
+    if (last_task_fn == nullptr) return;
+    TaskFunction_t fn = last_task_fn;
+    void* param = last_task_param;
+    TaskHandle_t prev = current_task_handle;
+    current_task_handle = last_task_handle;
+    fn(param);
+    current_task_handle = prev;
+}
+
 // ---- Fake Logging & Panic ----
 namespace Logging {
     void init() {}
@@ -350,14 +360,26 @@ extern "C" {
     size_t xPortGetMinimumEverFreeHeapSize(void) { return fake_hw.min_ever_heap_bytes; }
     void xPortResetHeapMinimumEverFreeHeapSize(void) { fake_hw.min_ever_heap_bytes = fake_hw.free_heap_bytes; }
     BaseType_t xTaskGetSchedulerState(void) { return fake_hw.scheduler_state; }
+    TaskHandle_t xTaskGetCurrentTaskHandle(void) { return fake_hw.current_task_handle; }
     char* pcTaskGetName(TaskHandle_t) { return fake_hw.current_task_name.data(); }
     UBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t) { return fake_hw.stack_high_water_words; }
 
-    TaskHandle_t xTaskCreateStatic(TaskFunction_t, const char*, uint32_t,
-                                   void*, UBaseType_t, StackType_t*, StaticTask_t* pxTaskBuffer) {
+    TaskHandle_t xTaskCreateStatic(TaskFunction_t pxTaskCode, const char*, uint32_t,
+                                   void* pvParameters, UBaseType_t, StackType_t*, StaticTask_t* pxTaskBuffer) {
         ++fake_hw.tasks_created;
+        fake_hw.last_task_fn = pxTaskCode;
+        fake_hw.last_task_param = pvParameters;
+        fake_hw.last_task_handle = pxTaskBuffer;
         return pxTaskBuffer;
     }
+
+    void vTaskDelete(TaskHandle_t) { ++fake_hw.tasks_deleted; }
+    void vTaskSuspend(TaskHandle_t) { ++fake_hw.tasks_suspended; }
+    void vTaskResume(TaskHandle_t) { ++fake_hw.tasks_resumed; }
+    void vTaskDelay(TickType_t xTicksToDelay) { fake_hw.last_delay_ticks = xTicksToDelay; }
+    void vTaskSuspendAll(void) {}
+    BaseType_t xTaskResumeAll(void) { return pdFALSE; }
+    void fake_task_yield(void) { ++fake_hw.task_yield_calls; }
 
     SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t* pxMutexBuffer) {
         if (pxMutexBuffer == nullptr) return nullptr;
